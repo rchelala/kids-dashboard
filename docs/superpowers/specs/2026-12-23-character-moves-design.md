@@ -123,13 +123,14 @@ Stored in the existing `balance.star_transactions` list, so nothing in the schem
 - `POST /api/admin/workouts/:id/approve`: sets status to approved and adds `amount`
   to `stars_banked`.
 - `POST /api/admin/workouts/:id/decline`: removes the entry.
-- `amount` = kid setting `starsPerWorkout` (default 3), saved the same way as
-  `starsPerDay`. It's copied when the workout finishes, so changing the setting later
-  doesn't change a workout that is already waiting.
-- Star totals ignore pending entries, and the star history hides them. `capList` keeps
-  pending entries when it trims the list.
+- `amount` is a fixed 3 stars (`STARS_PER_WORKOUT` in the API). A setting was dropped:
+  settings live in their own database columns, so adding one would need a schema change.
+  The parent can still give extra stars with the existing "adjust stars" tool.
+- Star totals come from `stars_banked`, so pending entries never count. The star history
+  shows a pending entry as "waiting for approval". `capList` keeps pending entries when
+  it trims the list.
 - Parent settings, stars section: a "Waiting for approval" list with Approve and
-  "Not this time" buttons, plus a "Stars per workout" number field next to "Stars per day".
+  "Not this time" buttons.
 
 ## 7. Verification
 
