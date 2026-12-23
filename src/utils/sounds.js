@@ -81,8 +81,6 @@ function note(ctx, freq, start, dur, type = 'sine', vol = 0.3) {
   osc.stop(start + dur + 0.05)
 }
 
-// ── New loud alarm sounds ──────────────────────────────────────────────────
-
 function playBeeper(ctx) {
   // Classic loud alarm beep — 4 sharp blasts
   for (let i = 0; i < 4; i++) {
@@ -149,8 +147,6 @@ function playFanfare(ctx) {
     t += durations[i] + 0.02
   })
 }
-
-// ── Original sounds ───────────────────────────────────────────────────────
 
 function playRocket(ctx) {
   const osc = ctx.createOscillator()
