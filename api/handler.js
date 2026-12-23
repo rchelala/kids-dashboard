@@ -6,6 +6,9 @@ const {
 } = require('./_lib/helpers')
 const { supabase } = require('./_lib/supabase')
 
+// Stars for a finished workout break, paid once a parent approves it.
+const STARS_PER_WORKOUT = 3
+
 // ── Auth ──────────────────────────────────────────────────────────────────────
 
 async function getAuthContext(req) {
@@ -450,6 +453,45 @@ module.exports = async function handler(req, res) {
         starsFor(kidId, chores, settings, row)
       ])
       return res.json({ challenges, stars })
+    }
+
+    // POST /api/workouts/complete — kid finished a workout break. Adds a pending
+    // star entry a parent must approve, at most one per day.
+    if (method === 'POST' && path === 'workouts/complete') {
+      const [chores, balanceRow] = await Promise.all([checkAndResetChores(kidId, settings), getBalanceRow(kidId)])
+      if (!balanceRow) return res.status(404).json({ error: 'No balance' })
+      const today = getTodayKey()
+      const transactions = balanceRow.star_transactions || []
+      if (transactions.some(t => t.type === 'workout' && t.date === today)) {
+        return res.json({ earned: false, stars: await starsFor(kidId, chores, settings, balanceRow) })
+      }
+      const updated = capList([...transactions, {
+        id: `st${Date.now()}`, type: 'workout', status: 'pending', amount: STARS_PER_WORKOUT,
+        title: 'Workout', emoji: '💪', date: today
+      }])
+      await supabase.from('balance').update({ star_transactions: updated }).eq('kid_id', kidId)
+      return res.json({ earned: true, stars: await starsFor(kidId, chores, settings, { ...balanceRow, star_transactions: updated }) })
+    }
+
+    // POST /api/admin/workouts/:id/approve | decline — parent decides on a
+    // pending workout. Approving banks its stars; declining removes it.
+    if (method === 'POST' && slug[0] === 'admin' && slug[1] === 'workouts' && slug[2]
+        && (slug[3] === 'approve' || slug[3] === 'decline')) {
+      const [chores, balanceRow] = await Promise.all([checkAndResetChores(kidId, settings), getBalanceRow(kidId)])
+      const transactions = balanceRow?.star_transactions || []
+      const entry = transactions.find(t => t.id === slug[2] && t.type === 'workout' && t.status === 'pending')
+      if (!entry) return res.status(404).json({ error: 'Already handled' })
+
+      let banked = Number(balanceRow.stars_banked || 0)
+      let updated
+      if (slug[3] === 'approve') {
+        banked += Number(entry.amount || 0)
+        updated = transactions.map(t => (t === entry ? { ...t, status: 'approved' } : t))
+      } else {
+        updated = transactions.filter(t => t !== entry)
+      }
+      await supabase.from('balance').update({ stars_banked: banked, star_transactions: updated }).eq('kid_id', kidId)
+      return res.json(await starsFor(kidId, chores, settings, { ...balanceRow, stars_banked: banked, star_transactions: updated }))
     }
 
     // POST /api/admin/rewards — rewards cost stars

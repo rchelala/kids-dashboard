@@ -251,9 +251,16 @@ function formatMoneyRow(row) {
     : { balance: 0, transactions: [] }
 }
 
-// Keep stored transaction lists from growing forever.
+// Keep stored transaction lists from growing forever. Entries still waiting for
+// a parent (status 'pending') are never trimmed; the oldest others go first.
 function capList(list, max = 50) {
-  return list.length > max ? list.slice(-max) : list
+  if (list.length <= max) return list
+  const pendingCount = list.filter(t => t.status === 'pending').length
+  let drop = list.length - max
+  return list.filter(t => {
+    if (drop > 0 && t.status !== 'pending') { drop--; return false }
+    return true
+  }).slice(-Math.max(max, pendingCount))
 }
 
 // ── Weekly reset ──────────────────────────────────────────────────────────────

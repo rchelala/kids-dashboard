@@ -57,6 +57,15 @@ export function playSound(soundType) {
   } catch (_) {}
 }
 
+// Soft tick for each workout rep. Same shared context as everything else.
+export function playTick() {
+  try {
+    const ctx = getCtx()
+    if (!ctx) return
+    ctx.resume().then(() => note(ctx, 660, ctx.currentTime, 0.1, 'sine', 0.2)).catch(() => {})
+  } catch (_) {}
+}
+
 // Silence immediately. Detaching the master gain orphans any oscillator that is
 // still scheduled; they go quiet and get collected when they end.
 export function stopSound() {

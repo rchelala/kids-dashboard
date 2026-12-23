@@ -9,20 +9,16 @@ import Celebration from './components/Celebration'
 import AuthFlow from './components/AuthFlow'
 import WeatherWidget from './components/WeatherWidget'
 import AvatarCharacter from './components/AvatarCharacter'
+import { isActiveHours } from './components/moves'
 
 // Only parents open this, so the kiosk doesn't load it up front.
 const AdminPanel = lazy(() => import('./components/AdminPanel'))
 
 const DAY_MAP = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
 
-// Active hours: 5:30am - 6:30pm. Outside this window the kiosk stops polling
+// Active hours (isActiveHours, 5:30am - 6:30pm). Outside this window the kiosk stops polling
 // to keep Vercel function invocations under the free-tier limit. The local
 // alarm check loop keeps running, so the morning alarm still fires on time.
-function isActiveHours() {
-  const now = new Date()
-  const minutes = now.getHours() * 60 + now.getMinutes()
-  return minutes >= (5 * 60 + 30) && minutes < (18 * 60 + 30)
-}
 
 // Dismissed alarms are persisted so a kiosk reload inside the same minute
 // doesn't immediately re-fire an alarm the kid already turned off. Keys embed
@@ -101,6 +97,7 @@ export default function App() {
   const [dismissedAlarms, setDismissedAlarms] = useState(loadDismissedAlarms)
   const [lastChoreCheckedAt, setLastChoreCheckedAt] = useState(null)
   const [justLoggedIn, setJustLoggedIn] = useState(false)
+  const [alarmDismissedAt, setAlarmDismissedAt] = useState(null)
   const inFlight = useRef(new Set()) // taps waiting on the server, to ignore repeats
 
   function handleReady(ctx) {
@@ -271,9 +268,25 @@ export default function App() {
         saveDismissedAlarms(next)
         return next
       })
+      setAlarmDismissedAt(Date.now())
     }
     setActiveAlarm(null)
   }
+
+  // The kid finished a workout break. Stars wait for a parent to approve them.
+  // Resolves to { earned } for the workout screen, or null if it didn't save.
+  const handleWorkoutDone = useCallback(async () => {
+    try {
+      const res = await authFetch('/api/workouts/complete', { method: 'POST' })
+      if (!res.ok) throw new Error(`workout ${res.status}`)
+      const data = await res.json()
+      if (data.stars) setStars(data.stars)
+      return { earned: !!data.earned }
+    } catch (err) {
+      console.error(err)
+      return null
+    }
+  }, [authFetch])
 
   const handleAdminClose = () => {
     setShowAdmin(false)
@@ -374,6 +387,8 @@ export default function App() {
         choreState={deriveChoreState(chores)}
         lastChoreAt={lastChoreCheckedAt}
         justLoggedIn={justLoggedIn}
+        alarmDismissedAt={alarmDismissedAt}
+        onWorkoutDone={handleWorkoutDone}
       />
     </div>
   )

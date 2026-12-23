@@ -1653,6 +1653,8 @@ label.admin-label {
   cursor: pointer;
   user-select: none;
   transition: right 0.4s ease, left 0.4s ease;
+  /* Own layer, so moves repaint only this small box (see Pi perf notes). */
+  transform: translateZ(0);
 }
 
 .avatar-container.avatar-dodging {
@@ -1713,10 +1715,6 @@ label.admin-label {
 .avatar-anim-dance{ animation: avatar-dance 0.7s ease-in-out infinite; }
 .avatar-anim-sad  { animation: avatar-sad   3.5s ease-in-out infinite; }
 
-.avatar-anim-cheer .avatar-svg {
-  filter: drop-shadow(0 0 10px rgba(255, 215, 0, 0.9));
-}
-
 .avatar-sparkle-hint {
   position: absolute;
   top: -10px;
@@ -1725,6 +1723,182 @@ label.admin-label {
   animation: avatar-sparkle 1.5s ease-in-out infinite;
   pointer-events: none;
 }
+
+/* ===== CHARACTER MOVES =====
+   Parts come from avatars.jsx (part-tilt > part-figure > legs, tail,
+   part-upper > body, arms, head, book). Each `.move-{id}` animates those parts
+   with transform only, so the Pi never has to re-blur or repaint the page.
+   --rep is one rep (workouts loop it), --move-dur the whole move.
+   Ids match src/components/moves.js. */
+.avatar-svg g { transform-box: view-box; }
+.part-book, .part-zzz, .part-puff, .part-eyes-shut { opacity: 0; }
+
+/* Lying down for push-ups and crunches: tip over, stay down, get back up */
+@keyframes lie-down { 10%, 90% { transform: rotate(-90deg); } }
+
+/* Jumping jacks */
+.move-jumping-jacks .part-figure { animation: jj-hop    var(--rep) ease-in-out infinite; }
+.move-jumping-jacks .part-arm-l  { animation: jj-arm-l  var(--rep) ease-in-out infinite; }
+.move-jumping-jacks .part-arm-r  { animation: jj-arm-r  var(--rep) ease-in-out infinite; }
+.move-jumping-jacks .part-leg-l  { animation: jj-leg-l  var(--rep) ease-in-out infinite; }
+.move-jumping-jacks .part-leg-r  { animation: jj-leg-r  var(--rep) ease-in-out infinite; }
+@keyframes jj-hop   { 25%, 75% { transform: translateY(-5px); } }
+@keyframes jj-arm-l { 50% { transform: rotate(125deg); } }
+@keyframes jj-arm-r { 50% { transform: rotate(-125deg); } }
+@keyframes jj-leg-l { 50% { transform: rotate(22deg); } }
+@keyframes jj-leg-r { 50% { transform: rotate(-22deg); } }
+
+/* Push-ups: lie face down (head left), arms to the floor, dip */
+.move-push-ups .part-tilt   { animation: lie-down var(--move-dur) ease-in-out both; }
+.move-push-ups .part-figure { animation: pu-dip   var(--rep) ease-in-out infinite; }
+.move-push-ups .part-arm-l  { animation: pu-arm-l var(--rep) ease-in-out infinite; }
+.move-push-ups .part-arm-r  { animation: pu-arm-r var(--rep) ease-in-out infinite; }
+@keyframes pu-dip   { 50% { transform: translateX(-4px); } }
+@keyframes pu-arm-l { 0%, 100% { transform: rotate(45deg); }  50% { transform: rotate(45deg) scale(0.6); } }
+@keyframes pu-arm-r { 0%, 100% { transform: rotate(140deg); } 50% { transform: rotate(140deg) scale(0.6); } }
+
+/* Crunches: lie on back, hands behind head, curl up */
+.move-crunches .part-tilt  { animation: lie-down var(--move-dur) ease-in-out both; }
+.move-crunches .part-upper { animation: cr-curl  var(--rep) ease-in-out infinite; }
+.move-crunches .part-arm-l { transform: rotate(150deg); }
+.move-crunches .part-arm-r { transform: rotate(-150deg); }
+@keyframes cr-curl { 50% { transform: rotate(40deg); } }
+
+/* Squats: sink down, knees out, arms forward */
+.move-squats .part-figure { animation: sq-down  var(--rep) ease-in-out infinite; }
+.move-squats .part-leg-l  { animation: sq-leg-l var(--rep) ease-in-out infinite; }
+.move-squats .part-leg-r  { animation: sq-leg-r var(--rep) ease-in-out infinite; }
+.move-squats .part-arm-l  { animation: sq-arm-l var(--rep) ease-in-out infinite; }
+.move-squats .part-arm-r  { animation: sq-arm-r var(--rep) ease-in-out infinite; }
+@keyframes sq-down  { 50% { transform: translateY(5px); } }
+@keyframes sq-leg-l { 50% { transform: rotate(18deg) scaleY(0.5); } }
+@keyframes sq-leg-r { 50% { transform: rotate(-18deg) scaleY(0.5); } }
+@keyframes sq-arm-l { 50% { transform: rotate(50deg); } }
+@keyframes sq-arm-r { 50% { transform: rotate(-50deg); } }
+
+/* High knees: running on the spot */
+.move-high-knees .part-figure { animation: hk-bob   var(--rep) ease-in-out infinite; }
+.move-high-knees .part-leg-l  { animation: hk-leg-l var(--rep) ease-in-out infinite; }
+.move-high-knees .part-leg-r  { animation: hk-leg-r var(--rep) ease-in-out infinite; }
+.move-high-knees .part-arm-l  { animation: hk-arm-l var(--rep) ease-in-out infinite; }
+.move-high-knees .part-arm-r  { animation: hk-arm-r var(--rep) ease-in-out infinite; }
+@keyframes hk-bob   { 25%, 75% { transform: translateY(-2px); } }
+@keyframes hk-leg-l { 0%, 50%, 100% { transform: none; } 25% { transform: scaleY(0.4); } }
+@keyframes hk-leg-r { 0%, 50%, 100% { transform: none; } 75% { transform: scaleY(0.4); } }
+@keyframes hk-arm-l { 0%, 50%, 100% { transform: none; } 75% { transform: rotate(40deg); } }
+@keyframes hk-arm-r { 0%, 50%, 100% { transform: none; } 25% { transform: rotate(-40deg); } }
+
+/* Arm circles */
+.move-arm-circles .part-arm-l { animation: ac-l var(--rep) linear infinite; }
+.move-arm-circles .part-arm-r { animation: ac-r var(--rep) linear infinite; }
+@keyframes ac-l { to { transform: rotate(360deg); } }
+@keyframes ac-r { to { transform: rotate(-360deg); } }
+
+/* Toe touches: windmill side to side */
+.move-toe-touches .part-upper { animation: tt-bend  var(--rep) ease-in-out infinite; }
+.move-toe-touches .part-arm-l { animation: tt-arm-l var(--rep) ease-in-out infinite; }
+.move-toe-touches .part-arm-r { animation: tt-arm-r var(--rep) ease-in-out infinite; }
+@keyframes tt-bend  { 0%, 50%, 100% { transform: none; } 25% { transform: rotate(-40deg); } 75% { transform: rotate(40deg); } }
+@keyframes tt-arm-l { 0%, 50%, 100% { transform: none; } 75% { transform: rotate(120deg); } }
+@keyframes tt-arm-r { 0%, 50%, 100% { transform: none; } 25% { transform: rotate(-120deg); } }
+
+/* Burpees: squat, plank, squat, jump */
+.move-burpees .part-tilt   { animation: bp-tilt  var(--rep) ease-in-out infinite; }
+.move-burpees .part-figure { animation: bp-fig   var(--rep) ease-in-out infinite; }
+.move-burpees .part-leg-l  { animation: bp-leg   var(--rep) ease-in-out infinite; }
+.move-burpees .part-leg-r  { animation: bp-leg   var(--rep) ease-in-out infinite; }
+.move-burpees .part-arm-l  { animation: bp-arm-l var(--rep) ease-in-out infinite; }
+.move-burpees .part-arm-r  { animation: bp-arm-r var(--rep) ease-in-out infinite; }
+@keyframes bp-tilt  { 0%, 15% { transform: none; } 30%, 50% { transform: rotate(-90deg); } 62%, 100% { transform: none; } }
+@keyframes bp-fig   { 0% { transform: none; } 15% { transform: translateY(5px); } 30%, 50% { transform: none; } 62% { transform: translateY(5px); } 78% { transform: translateY(-12px); } 90%, 100% { transform: none; } }
+@keyframes bp-leg   { 0%, 30%, 50%, 78%, 100% { transform: none; } 15%, 62% { transform: scaleY(0.5); } }
+@keyframes bp-arm-l { 0%, 15% { transform: none; } 30%, 50% { transform: rotate(45deg); }  62% { transform: none; } 78% { transform: rotate(150deg); }  90%, 100% { transform: none; } }
+@keyframes bp-arm-r { 0%, 15% { transform: none; } 30%, 50% { transform: rotate(140deg); } 62% { transform: none; } 78% { transform: rotate(-150deg); } 90%, 100% { transform: none; } }
+
+/* Silly moves play once over --rep (= their duration) */
+.move-sneeze .part-head   { animation: sn-head var(--rep) ease-in-out both; }
+.move-sneeze .part-figure { animation: sn-fig  var(--rep) ease-out both; }
+.move-sneeze .part-puff   { animation: sn-puff var(--rep) ease-out both; }
+@keyframes sn-head { 0% { transform: none; } 40% { transform: rotate(-14deg); } 48% { transform: rotate(12deg); } 70% { transform: rotate(4deg); } 100% { transform: none; } }
+@keyframes sn-fig  { 0%, 46% { transform: none; } 54% { transform: translate(4px, -3px) rotate(8deg); } 75%, 100% { transform: none; } }
+@keyframes sn-puff { 0%, 46% { opacity: 0; transform: none; } 52% { opacity: 1; transform: none; } 75%, 100% { opacity: 0; transform: translateX(5px); } }
+
+.move-cartwheel .part-figure { animation: cw-flip  var(--rep) ease-in-out both; }
+.move-cartwheel .part-arm-l  { animation: cw-arm-l var(--rep) ease-in-out both; }
+.move-cartwheel .part-arm-r  { animation: cw-arm-r var(--rep) ease-in-out both; }
+@keyframes cw-flip  { 0% { transform: none; } 15% { transform: translateY(3px) scale(1.05, 0.92); } 50% { transform: translateY(-16px) rotate(-180deg); } 85% { transform: rotate(-360deg); } 92% { transform: translateY(2px) scale(1.05, 0.95) rotate(-360deg); } 100% { transform: rotate(-360deg); } }
+@keyframes cw-arm-l { 0%, 10% { transform: none; } 25%, 80% { transform: rotate(150deg); } 100% { transform: none; } }
+@keyframes cw-arm-r { 0%, 10% { transform: none; } 25%, 80% { transform: rotate(-150deg); } 100% { transform: none; } }
+
+.move-flex .part-arm-l { animation: fx-arm-l var(--rep) ease-in-out both; }
+.move-flex .part-arm-r { animation: fx-arm-r var(--rep) ease-in-out both; }
+.move-flex .part-upper { animation: fx-pump  var(--rep) ease-in-out both; }
+@keyframes fx-arm-l { 0% { transform: none; } 20%, 85% { transform: rotate(100deg); } 100% { transform: none; } }
+@keyframes fx-arm-r { 0% { transform: none; } 20%, 85% { transform: rotate(-100deg); } 100% { transform: none; } }
+@keyframes fx-pump  { 0%, 25%, 55%, 85%, 100% { transform: none; } 40%, 70% { transform: scale(1.08); } }
+
+.move-stretch-yawn .part-arm-l     { animation: sy-arm-l var(--rep) ease-in-out both; }
+.move-stretch-yawn .part-arm-r     { animation: sy-arm-r var(--rep) ease-in-out both; }
+.move-stretch-yawn .part-figure    { animation: sy-tall  var(--rep) ease-in-out both; }
+.move-stretch-yawn .part-head      { animation: sy-head  var(--rep) ease-in-out both; }
+.move-stretch-yawn .part-eyes      { animation: eyes-open-shut-open var(--rep) step-end both; }
+.move-stretch-yawn .part-eyes-shut { animation: eyes-shut-pulse     var(--rep) step-end both; }
+@keyframes sy-arm-l { 0% { transform: none; } 35%, 65% { transform: rotate(165deg); } 100% { transform: none; } }
+@keyframes sy-arm-r { 0% { transform: none; } 35%, 65% { transform: rotate(-165deg); } 100% { transform: none; } }
+@keyframes sy-tall  { 35%, 65% { transform: scaleY(1.07); } }
+@keyframes sy-head  { 35%, 65% { transform: rotate(-8deg); } }
+/* Shared by moves that close the eyes for the middle of the move */
+@keyframes eyes-open-shut-open { 0% { opacity: 1; } 30% { opacity: 0; } 70%, 100% { opacity: 1; } }
+@keyframes eyes-shut-pulse     { 0% { opacity: 0; } 30% { opacity: 1; } 70%, 100% { opacity: 0; } }
+
+.move-tail-chase .part-figure { animation: tc-fig  var(--rep) ease-in-out both; }
+.move-tail-chase .part-tail   { animation: tc-tail calc(var(--rep) / 4) ease-in-out infinite; }
+@keyframes tc-fig  { 0% { transform: none; } 15% { transform: translateX(-6px); } 30% { transform: translateX(-6px) scaleX(-1); } 50% { transform: translateX(6px) scaleX(-1); } 65% { transform: translateX(6px); } 85%, 100% { transform: none; } }
+@keyframes tc-tail { 0%, 100% { transform: none; } 30% { transform: rotate(-30deg); } 70% { transform: rotate(25deg); } }
+
+.move-reboot .part-head      { animation: rb-head  var(--rep) ease-in-out both; }
+.move-reboot .part-figure    { animation: rb-fig   var(--rep) ease-in-out both; }
+.move-reboot .part-arm-l     { animation: rb-arm-l var(--rep) ease-in-out both; }
+.move-reboot .part-arm-r     { animation: rb-arm-r var(--rep) ease-in-out both; }
+.move-reboot .part-eyes      { animation: eyes-open-shut-open var(--rep) step-end both; }
+.move-reboot .part-eyes-shut { animation: eyes-shut-pulse     var(--rep) step-end both; }
+@keyframes rb-head  { 0% { transform: none; } 15%, 45% { transform: rotate(18deg) translateY(2px); } 55% { transform: rotate(-4deg); } 60% { transform: rotate(4deg); } 65% { transform: rotate(-4deg); } 75% { transform: scale(1.08); } 100% { transform: none; } }
+@keyframes rb-fig   { 0% { transform: none; } 15%, 50% { transform: translateY(3px); } 70% { transform: translateY(-6px); } 85%, 100% { transform: none; } }
+@keyframes rb-arm-l { 0% { transform: none; } 15%, 50% { transform: rotate(-8deg); } 75% { transform: rotate(140deg); } 90%, 100% { transform: none; } }
+@keyframes rb-arm-r { 0% { transform: none; } 15%, 50% { transform: rotate(8deg); } 75% { transform: rotate(-140deg); } 90%, 100% { transform: none; } }
+
+.move-boo .part-figure { animation: boo-fig   var(--rep) ease-in-out both; }
+.move-boo .part-arm-l  { animation: boo-arm-l var(--rep) ease-in-out both; }
+.move-boo .part-arm-r  { animation: boo-arm-r var(--rep) ease-in-out both; }
+@keyframes boo-fig   { 0% { transform: none; opacity: 1; } 20%, 50% { transform: scale(0.1); opacity: 0; } 62% { transform: scale(1.3); opacity: 1; } 75% { transform: scale(1.15); } 100% { transform: none; opacity: 1; } }
+@keyframes boo-arm-l { 0%, 55% { transform: none; } 62%, 85% { transform: rotate(130deg); } 100% { transform: none; } }
+@keyframes boo-arm-r { 0%, 55% { transform: none; } 62%, 85% { transform: rotate(-130deg); } 100% { transform: none; } }
+
+.move-spin-hop .part-figure { animation: sh-spin var(--rep) ease-in-out both; }
+@keyframes sh-spin { 0% { transform: none; } 15% { transform: translateY(2px) scale(1.1, 0.9); } 45% { transform: translateY(-16px) rotate(180deg); } 70% { transform: rotate(360deg) scale(1.1, 0.9); } 85%, 100% { transform: rotate(360deg); } }
+
+/* Sitting: shared by Bible reading, thinking and sleeping */
+.move-bible-read .part-figure, .move-bible-think .part-figure, .avatar-sleep .part-figure { transform: translateY(5px); }
+.move-bible-read .part-leg-l,  .move-bible-think .part-leg-l,  .avatar-sleep .part-leg-l  { transform: rotate(60deg) scaleY(0.6); }
+.move-bible-read .part-leg-r,  .move-bible-think .part-leg-r,  .avatar-sleep .part-leg-r  { transform: rotate(-60deg) scaleY(0.6); }
+
+/* Reading: book in both hands, head moving along the lines */
+.move-bible-read .part-book  { opacity: 1; }
+.move-bible-read .part-arm-l { transform: rotate(-60deg) scale(0.7); }
+.move-bible-read .part-arm-r { transform: rotate(60deg) scale(0.7); }
+.move-bible-read .part-head  { animation: br-head 3s ease-in-out infinite; }
+@keyframes br-head { 0%, 100% { transform: rotate(6deg) translateY(1px); } 50% { transform: rotate(-4deg) translateY(1px); } }
+
+/* Thinking: hand on chin, head tilted up */
+.move-bible-think .part-arm-r { transform: rotate(-168deg) scale(0.75); }
+.move-bible-think .part-head  { animation: bt-head 4s ease-in-out infinite; }
+@keyframes bt-head { 0%, 100% { transform: rotate(-8deg); } 50% { transform: rotate(-3deg); } }
+
+/* Sleeping at night: completely still so the Pi rests too */
+.avatar-sleep .part-head      { transform: rotate(14deg) translateY(1px); }
+.avatar-sleep .part-eyes      { opacity: 0; }
+.avatar-sleep .part-eyes-shut { opacity: 1; }
+.avatar-sleep .part-zzz       { opacity: 1; }
 
 /* Picker modal */
 .avatar-picker-overlay {
@@ -1875,6 +2049,7 @@ label.admin-label {
 .admin-gold { color: var(--gold); }
 .admin-plus { color: var(--green); font-weight: 800; white-space: nowrap; }
 .admin-minus { color: var(--coral); font-weight: 800; white-space: nowrap; }
+.admin-muted { color: var(--text-muted); font-weight: 800; white-space: nowrap; }
 .admin-warn { color: var(--gold); }
 /* Danger buttons inside a form row sit beside full-size Add buttons */
 .admin-form-row .admin-btn-danger { padding: 10px 16px; font-size: 0.9rem; }
@@ -1969,3 +2144,110 @@ label.admin-label {
 .clock-center {
   transform: translateZ(0);
 }
+
+/* ===== BIBLE BUBBLES, WORKOUT BUTTON, WORKOUT BREAK ===== */
+/* Opaque, no blur, nothing animating behind them (Pi perf rules). */
+.bible-bubble {
+  position: fixed;
+  right: 96px;
+  bottom: 76px;
+  z-index: 110;
+  max-width: min(360px, calc(100vw - 120px));
+  background: var(--card-bg);
+  border: 2px solid rgba(253, 230, 138, 0.55);
+  border-radius: 20px;
+  padding: 12px 16px 10px;
+  color: var(--text);
+  cursor: pointer;
+  transform: translateZ(0);
+}
+/* Speech tail pointing at the character */
+.bible-bubble-read::after {
+  content: '';
+  position: absolute;
+  right: -11px;
+  bottom: 22px;
+  border: 10px solid transparent;
+  border-left-color: rgba(253, 230, 138, 0.55);
+  border-right: 0;
+}
+/* Thought bubble: rounder, with two little "thinking" circles */
+.bible-bubble-think { border-radius: 28px; border-color: rgba(167, 139, 250, 0.7); }
+.bible-bubble-think::before,
+.bible-bubble-think::after {
+  content: '';
+  position: absolute;
+  background: var(--card-bg);
+  border: 2px solid rgba(167, 139, 250, 0.7);
+  border-radius: 50%;
+}
+.bible-bubble-think::before { width: 14px; height: 14px; right: -20px; bottom: 26px; }
+.bible-bubble-think::after  { width: 8px;  height: 8px;  right: -32px; bottom: 38px; }
+.bible-bubble-label { font-size: 0.8rem; font-weight: 800; color: var(--gold); margin-bottom: 4px; }
+.bible-bubble-think .bible-bubble-label { color: var(--purple); }
+.bible-bubble-text { font-size: 1.05rem; line-height: 1.35; font-weight: 700; }
+.bible-bubble-ref { font-size: 0.85rem; color: var(--text-muted); margin-top: 4px; text-align: right; }
+.bible-bubble-hint { font-size: 0.7rem; color: var(--text-muted); margin-top: 6px; text-align: right; }
+.bubble-long .bible-bubble-text { font-size: 0.9rem; }
+
+.workout-btn {
+  position: fixed;
+  right: 88px;
+  bottom: 80px;
+  z-index: 100;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 215, 0, 0.5);
+  background: var(--card-bg);
+  font-size: 1.3rem;
+  cursor: pointer;
+}
+
+.workout-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 240;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  padding: 14px 20px;
+  color: var(--text);
+}
+.workout-top { display: flex; align-items: center; gap: 16px; }
+.workout-title { font-family: 'Fredoka One', cursive; font-size: 1.5rem; color: var(--gold); }
+.workout-dots { display: flex; gap: 8px; flex: 1; justify-content: center; }
+.workout-dot { width: 14px; height: 14px; border-radius: 50%; background: rgba(255, 255, 255, 0.15); }
+.workout-dot.now { background: var(--teal); }
+.workout-dot.done { background: var(--gold); }
+.workout-stop {
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  color: var(--text);
+  border-radius: 14px;
+  padding: 10px 22px;
+  font-size: 1.05rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.workout-stage { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+.workout-label { font-family: 'Fredoka One', cursive; font-size: 2rem; text-align: center; }
+.workout-figure { transform: translateZ(0); }
+.workout-figure .avatar-svg { width: 150px; height: 196px; }
+.workout-count { font-size: 1.6rem; color: var(--text-muted); }
+.workout-count b { font-family: 'Fredoka One', cursive; font-size: 3rem; color: var(--teal); margin-right: 6px; }
+.workout-sub { font-size: 1.1rem; color: var(--text-muted); text-align: center; }
+.workout-result { font-size: 1.4rem; font-weight: 800; color: var(--gold); max-width: 560px; min-height: 2em; }
+
+/* ===== MOVES DEMO (?moves) ===== */
+.moves-demo { padding: 16px; color: var(--text); min-height: 100vh; background: var(--bg); }
+.moves-demo h1 { font-family: 'Fredoka One', cursive; color: var(--gold); margin: 0 0 12px; }
+.moves-demo-chars { display: flex; gap: 24px; flex-wrap: wrap; margin-bottom: 16px; }
+.moves-demo-char { width: 140px; height: 190px; display: flex; align-items: flex-end; justify-content: center; }
+.moves-demo-char .avatar-svg { width: 110px; height: 150px; }
+.moves-demo-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.moves-demo-buttons button {
+  background: var(--card-bg); color: var(--text); border: 1px solid var(--card-border);
+  border-radius: 12px; padding: 8px 14px; font-size: 0.95rem; cursor: pointer;
+}
+.moves-demo-buttons button.on { border-color: var(--gold); color: var(--gold); }

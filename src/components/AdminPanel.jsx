@@ -253,6 +253,11 @@ export default function AdminPanel({ chores, alarms, events, settings, balance, 
     return !!data
   }
 
+  async function decideWorkout(id, decision) {
+    const data = await call(`/api/admin/workouts/${id}/${decision}`, 'POST')
+    if (data) patch({ stars: data })
+  }
+
   async function updateRewardStars(id, starCost) {
     const data = await call(`/api/admin/rewards/${id}`, 'PUT', { starCost })
     if (data) patch({ rewards: data })
@@ -327,6 +332,7 @@ export default function AdminPanel({ chores, alarms, events, settings, balance, 
   // ── Render ──────────────────────────────────────────────────────────────────
 
   const starBalance = Math.max(0, Number(d.stars?.balance || 0))
+  const pendingWorkouts = (d.stars?.transactions || []).filter(t => t.type === 'workout' && t.status === 'pending')
   const manualEvents = (d.events || []).filter(e => !e.source).sort((a, b) => a.date.localeCompare(b.date))
 
   return (
@@ -434,6 +440,25 @@ export default function AdminPanel({ chores, alarms, events, settings, balance, 
                   <div className="admin-big-number admin-gold">⭐ {starBalance}</div>
                   <Hint>{name} earns {d.stars?.starsPerDay ?? 5} ⭐ for each day every chore is done, plus whatever challenges pay. Stars buy rewards.</Hint>
 
+                  {pendingWorkouts.length > 0 && (
+                    <>
+                      <div className="admin-section-title admin-gap">Waiting for approval</div>
+                      <Hint>{name} finished a workout break. Approve to add the stars.</Hint>
+                      <div className="admin-list">
+                        {pendingWorkouts.map(t => (
+                          <div key={t.id} className="admin-list-item">
+                            <span className="admin-item-emoji">{t.emoji}</span>
+                            <div className="admin-list-item-info">{t.title}
+                              <div className="admin-list-item-sub">{t.date} · +{t.amount} ⭐</div>
+                            </div>
+                            <button className="admin-btn-add" onClick={() => decideWorkout(t.id, 'approve')}>Approve</button>
+                            <button className="admin-btn-secondary" onClick={() => decideWorkout(t.id, 'decline')}>Not this time</button>
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
+
                   <div className="admin-section-title admin-gap">Give or take stars</div>
                   <AdjustForm
                     label="Stars" inputMode="numeric" step="1" placeholder="5" notePlaceholder="e.g. Helped with dishes"
@@ -505,14 +530,16 @@ export default function AdminPanel({ chores, alarms, events, settings, balance, 
                       <div className="admin-list">
                         {[...d.stars.transactions].reverse().map(t => {
                           const amount = t.amount !== undefined ? t.amount : -t.cost
-                          const sub = t.type === 'adjust' ? 'parent' : t.type === 'challenge' ? 'challenge' : 'reward'
+                          const pending = t.status === 'pending'
+                          const sub = t.type === 'adjust' ? 'parent' : t.type === 'challenge' ? 'challenge'
+                            : t.type === 'workout' ? (pending ? 'workout · waiting for approval' : 'workout') : 'reward'
                           return (
                             <div key={t.id} className="admin-list-item">
                               <span className="admin-item-emoji">{t.emoji}</span>
                               <div className="admin-list-item-info">{t.title}
                                 <div className="admin-list-item-sub">{t.date} · {sub}</div>
                               </div>
-                              <span className={amount > 0 ? 'admin-plus' : 'admin-minus'}>
+                              <span className={pending ? 'admin-muted' : amount > 0 ? 'admin-plus' : 'admin-minus'}>
                                 {amount > 0 ? '+' : '−'}{Math.abs(amount)} ⭐
                               </span>
                             </div>
