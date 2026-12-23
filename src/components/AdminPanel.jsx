@@ -134,7 +134,7 @@ function SettingsForm({ settings, call, onSaved }) {
     <>
       <div className="admin-input-group">
         <label className="admin-label">Name</label>
-        <input className="admin-input" value={form.childName} onChange={set('childName')} />
+        <input className="admin-input" name="kid-name" autoComplete="off" value={form.childName} onChange={set('childName')} />
       </div>
       <div className="admin-form-row">
         <div className="admin-input-group">
@@ -155,7 +155,7 @@ function SettingsForm({ settings, call, onSaved }) {
       <Hint>Shared by every kid. Shows above the verse of the day. Leave it empty to show just the verse.</Hint>
       <div className="admin-form-row">
         <div className="admin-input-group">
-          <input className="admin-input" placeholder="e.g. Have an amazing day! 🚀" value={form.dailyMessage} onChange={set('dailyMessage')} />
+          <input className="admin-input" name="daily-message" autoComplete="off" placeholder="e.g. Have an amazing day! 🚀" value={form.dailyMessage} onChange={set('dailyMessage')} />
         </div>
         {settings?.dailyMessage && (
           <button className="admin-btn-secondary" onClick={() => save({ dailyMessage: '' })}>Clear</button>
@@ -164,7 +164,9 @@ function SettingsForm({ settings, call, onSaved }) {
 
       <div className="admin-section-title admin-gap">Settings PIN</div>
       <div className="admin-input-group">
-        <input type="password" className="admin-input" placeholder="Type a new PIN to change it" value={pin} onChange={e => setPin(e.target.value)} />
+        {/* new-password stops the browser treating this as a login form and filling
+            in the saved account email/password (it did, into the message box). */}
+        <input type="password" className="admin-input" name="new-settings-pin" autoComplete="new-password" placeholder="Type a new PIN to change it" value={pin} onChange={e => setPin(e.target.value)} />
       </div>
 
       <button className="admin-btn-add admin-gap" onClick={() => save()}>{saved ? '✅ Saved!' : 'Save'}</button>

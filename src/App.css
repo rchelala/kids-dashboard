@@ -1958,3 +1958,14 @@ label.admin-label {
   .verse-modal-explain { font-size: 1rem; margin-top: 12px; }
   .verse-modal-close { margin-top: 12px; }
 }
+
+/* ── Pi compositing ───────────────────────────────────────────────────────── */
+/* Each panel gets its own GPU layer (cheap: no blur). Without this the whole
+   dashboard rasterised as one big layer and the Pi left most of it undrawn.
+   The clock gets its own layer too, so its once-a-second repaint stays small. */
+.header-card,
+.card,
+.alarm-bar,
+.clock-center {
+  transform: translateZ(0);
+}
