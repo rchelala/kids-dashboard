@@ -1,31 +1,55 @@
 const {
-  getMondayKey, getTodayKey, getSettings, updateSettings,
+  getMondayKey, getTodayKey, settingsFromKidRow, updateSettings,
   getFamilyInfo, updateFamilyInfo,
-  getChoresRaw, writeChores, calculateEarnings, computeWeekStars, starsFor, checkAndResetChores, getICalEvents
+  getChoresRaw, writeChores, calculateEarnings, starsFor, formatMoneyRow, capList,
+  checkAndResetChores, getICalEvents
 } = require('./_lib/helpers')
 const { supabase } = require('./_lib/supabase')
 
-// ── Auth helpers ──────────────────────────────────────────────────────────────
+// ── Auth ──────────────────────────────────────────────────────────────────────
 
-async function getUser(req) {
+async function getAuthContext(req) {
   const token = (req.headers.authorization || '').replace('Bearer ', '')
   if (!token) return null
   const { data: { user }, error } = await supabase.auth.getUser(token)
   if (error || !user) return null
-  return user
-}
-
-async function getAuthContext(req) {
-  const user = await getUser(req)
-  if (!user) return null
   const { data: member } = await supabase
     .from('family_members')
-    .select('family_id, role')
+    .select('family_id')
     .eq('user_id', user.id)
     .single()
-  const kidId = req.headers['x-kid-id'] || null
-  const familyId = member?.family_id || null
-  return { userId: user.id, kidId, familyId, role: member?.role }
+  return { kidId: req.headers['x-kid-id'] || null, familyId: member?.family_id || null }
+}
+
+// ── Small query helpers ───────────────────────────────────────────────────────
+
+const listKids = familyId =>
+  supabase.from('kids').select('*').eq('family_id', familyId).order('created_at').then(r => r.data || [])
+const listAlarms = kidId =>
+  supabase.from('alarms').select('*').eq('kid_id', kidId).order('time').then(r => r.data || [])
+const listLocalEvents = familyId =>
+  supabase.from('calendar_events').select('*').eq('family_id', familyId).is('source', null).then(r => r.data || [])
+const listChallenges = kidId =>
+  supabase.from('challenges').select('*').eq('kid_id', kidId).order('created_at').then(r => r.data || [])
+const listRewards = kidId =>
+  supabase.from('rewards').select('*').eq('kid_id', kidId).order('created_at').then(r => r.data || [])
+const getBalanceRow = kidId =>
+  supabase.from('balance').select('*').eq('kid_id', kidId).single().then(r => r.data)
+
+function nonNegativeInt(value) {
+  const n = Math.round(Number(value || 0))
+  return isNaN(n) || n < 0 ? null : n
+}
+
+// Chores plus everything derived from them, in the shape the dashboard expects.
+async function choresResponse(kidId, chores, settings, balanceRow) {
+  const stars = await starsFor(kidId, chores, settings, balanceRow)
+  return {
+    ...chores,
+    earnings: calculateEarnings(chores, settings),
+    stars,
+    todayCompletions: chores.weekday.completions[getTodayKey()] || []
+  }
 }
 
 // ── Main handler ──────────────────────────────────────────────────────────────
@@ -36,97 +60,20 @@ module.exports = async function handler(req, res) {
   const method = req.method
 
   try {
-
-    // ── ONBOARDING (JWT only, no family required) ─────────────────────────────
-
-    // POST /api/families — create a new family + first kid
-    if (method === 'POST' && path === 'families') {
-      const user = await getUser(req)
-      if (!user) return res.status(401).json({ error: 'Unauthorized' })
-
-      const { kidName, kidEmoji } = req.body
-      if (!kidName) return res.status(400).json({ error: 'Kid name required' })
-
-      // Generate a random 8-char invite code
-      const inviteCode = Math.random().toString(36).substring(2, 6).toUpperCase() +
-                         Math.random().toString(36).substring(2, 6).toUpperCase()
-
-      const { data: family } = await supabase
-        .from('families')
-        .insert({ invite_code: inviteCode, admin_pin: '1234' })
-        .select()
-        .single()
-
-      const { data: kid } = await supabase
-        .from('kids')
-        .insert({ family_id: family.id, name: kidName, emoji: kidEmoji || '⭐' })
-        .select()
-        .single()
-
-      await supabase.from('family_members').insert({ family_id: family.id, user_id: user.id, role: 'owner' })
-
-      // Seed empty chores and balance for the new kid
-      await supabase.from('chores').insert({
-        kid_id: kid.id,
-        current_week: getMondayKey(),
-        weekday: { items: [], completions: {} },
-        weekend: { pool: [], active: [], completions: {} },
-        celebration_shown: {},
-        weekend_celebration_shown: false,
-        history: []
-      })
-      await supabase.from('balance').insert({ kid_id: kid.id, balance: 0, transactions: [] })
-
-      return res.json({ familyId: family.id, kid })
-    }
-
-    // POST /api/families/join — join an existing family via invite code
-    if (method === 'POST' && path === 'families/join') {
-      const user = await getUser(req)
-      if (!user) return res.status(401).json({ error: 'Unauthorized' })
-
-      const { inviteCode } = req.body
-      if (!inviteCode) return res.status(400).json({ error: 'Invite code required' })
-
-      const { data: family } = await supabase
-        .from('families')
-        .select('id')
-        .eq('invite_code', inviteCode.toUpperCase())
-        .single()
-
-      if (!family) return res.status(404).json({ error: 'Invalid invite code' })
-
-      // Check not already a member
-      const { data: existing } = await supabase
-        .from('family_members')
-        .select('id')
-        .eq('user_id', user.id)
-        .eq('family_id', family.id)
-        .single()
-
-      if (!existing) {
-        await supabase.from('family_members').insert({ family_id: family.id, user_id: user.id, role: 'member' })
-      }
-
-      return res.json({ familyId: family.id })
-    }
-
-    // ── AUTHENTICATED ENDPOINTS ───────────────────────────────────────────────
-
     const auth = await getAuthContext(req)
-    if (!auth || !auth.userId) return res.status(401).json({ error: 'Unauthorized' })
-    const { userId, kidId, familyId } = auth
+    if (!auth) return res.status(401).json({ error: 'Unauthorized' })
+    const { kidId, familyId } = auth
+    if (!familyId) return res.status(403).json({ error: 'No family' })
 
-    // GET /api/families/kids — kid list for picker
+    // ── FAMILY-SCOPED ─────────────────────────────────────────────────────────
+
+    // GET /api/families/kids
     if (method === 'GET' && path === 'families/kids') {
-      if (!familyId) return res.status(403).json({ error: 'No family' })
-      const { data } = await supabase.from('kids').select('*').eq('family_id', familyId).order('created_at')
-      return res.json(data || [])
+      return res.json(await listKids(familyId))
     }
 
-    // POST /api/families/kids — add a new kid
+    // POST /api/families/kids — add a kid
     if (method === 'POST' && path === 'families/kids') {
-      if (!familyId) return res.status(403).json({ error: 'No family' })
       const { kidName, kidEmoji } = req.body
       if (!kidName) return res.status(400).json({ error: 'Kid name required' })
       const { data: kid } = await supabase
@@ -134,163 +81,144 @@ module.exports = async function handler(req, res) {
         .insert({ family_id: familyId, name: kidName, emoji: kidEmoji || '⭐' })
         .select()
         .single()
-      await supabase.from('chores').insert({
-        kid_id: kid.id,
-        current_week: getMondayKey(),
-        weekday: { items: [], completions: {} },
-        weekend: { pool: [], active: [], completions: {} },
-        celebration_shown: {},
-        weekend_celebration_shown: false,
-        history: []
-      })
-      await supabase.from('balance').insert({ kid_id: kid.id, balance: 0, transactions: [] })
-      const { data: allKids } = await supabase.from('kids').select('*').eq('family_id', familyId).order('created_at')
-      return res.json(allKids || [])
+      await Promise.all([
+        supabase.from('chores').insert({
+          kid_id: kid.id,
+          current_week: getMondayKey(),
+          weekday: { items: [], completions: {} },
+          weekend: { pool: [], active: [], completions: {} },
+          celebration_shown: {},
+          weekend_celebration_shown: false,
+          history: []
+        }),
+        supabase.from('balance').insert({ kid_id: kid.id, balance: 0, transactions: [] })
+      ])
+      return res.json(await listKids(familyId))
     }
 
     // DELETE /api/families/kids/:id — remove a kid and all their data
     if (method === 'DELETE' && slug[0] === 'families' && slug[1] === 'kids' && slug[2]) {
-      if (!familyId) return res.status(403).json({ error: 'No family' })
       const targetKidId = slug[2]
-      // Verify kid belongs to this family
       const { data: kidCheck } = await supabase.from('kids').select('id').eq('id', targetKidId).eq('family_id', familyId).single()
       if (!kidCheck) return res.status(403).json({ error: 'Kid not in family' })
-      // Delete associated data
-      await supabase.from('chores').delete().eq('kid_id', targetKidId)
-      await supabase.from('balance').delete().eq('kid_id', targetKidId)
-      await supabase.from('alarms').delete().eq('kid_id', targetKidId)
-      await supabase.from('challenges').delete().eq('kid_id', targetKidId)
-      await supabase.from('rewards').delete().eq('kid_id', targetKidId)
+      await Promise.all(['chores', 'balance', 'alarms', 'challenges', 'rewards'].map(t =>
+        supabase.from(t).delete().eq('kid_id', targetKidId)
+      ))
       await supabase.from('kids').delete().eq('id', targetKidId)
-      const { data: allKids } = await supabase.from('kids').select('*').eq('family_id', familyId).order('created_at')
-      return res.json(allKids || [])
+      return res.json(await listKids(familyId))
     }
 
-    // POST /api/admin/login — verify admin PIN for the settings panel
+    // POST /api/admin/login — verify the PIN for the settings panel
     if (method === 'POST' && path === 'admin/login') {
-      if (!familyId) return res.status(403).json({ error: 'No family' })
       const family = await getFamilyInfo(familyId)
       if (req.body.password === family.adminPin) return res.json({ success: true })
       return res.status(401).json({ success: false, message: 'Wrong PIN' })
     }
 
-    // ── KID-SCOPED ENDPOINTS (require kidId) ──────────────────────────────────
+    // POST /api/admin/calendar — manual events are shared by the whole family
+    if (method === 'POST' && path === 'admin/calendar') {
+      await supabase.from('calendar_events').insert({
+        family_id: familyId,
+        id: `ev${Date.now()}`,
+        title: req.body.title,
+        date: req.body.date,
+        emoji: req.body.emoji || '📅',
+        color: req.body.color || '#4ECDC4'
+      })
+      return res.json(await listLocalEvents(familyId))
+    }
+
+    // DELETE /api/admin/calendar/:id
+    if (method === 'DELETE' && slug[0] === 'admin' && slug[1] === 'calendar' && slug[2]) {
+      await supabase.from('calendar_events').delete().eq('id', slug[2]).eq('family_id', familyId)
+      return res.json(await listLocalEvents(familyId))
+    }
+
+    // ── KID-SCOPED (require x-kid-id) ─────────────────────────────────────────
 
     if (!kidId) return res.status(400).json({ error: 'x-kid-id header required' })
-    if (!familyId) return res.status(403).json({ error: 'No family' })
 
-    // Validate kidId belongs to this family
+    // Validating the kid also fetches their settings, so nothing below needs to
+    // re-read the kids table.
     const { data: kidRow } = await supabase
       .from('kids')
-      .select('id')
+      .select('*')
       .eq('id', kidId)
       .eq('family_id', familyId)
       .single()
     if (!kidRow) return res.status(403).json({ error: 'Kid not in family' })
+    const settings = settingsFromKidRow(kidRow)
 
-    // GET /api/snapshot — bundled dashboard read (chores+alarms+calendar+settings+balance+challenges)
-    // Replaces 6 parallel polling calls from the kiosk with one. See plan: cut Vercel free-tier usage.
+    // GET /api/snapshot — everything the dashboard (and the admin panel) needs
     if (method === 'GET' && path === 'snapshot') {
-      const [chores, settings, family, alarmsRow, localEventsRow, balanceRow, challengesRow, rewardsRow] = await Promise.all([
-        checkAndResetChores(kidId),
-        getSettings(kidId),
+      const [[chores, balanceRow], family, alarms, localEvents, challenges, rewards, icalEvents] = await Promise.all([
+        // Balance is read after the rollover check, which may deposit into it.
+        checkAndResetChores(kidId, settings).then(c => getBalanceRow(kidId).then(b => [c, b])),
         getFamilyInfo(familyId),
-        supabase.from('alarms').select('*').eq('kid_id', kidId).order('time'),
-        supabase.from('calendar_events').select('*').eq('family_id', familyId).is('source', null),
-        supabase.from('balance').select('*').eq('kid_id', kidId).single(),
-        supabase.from('challenges').select('*').eq('kid_id', kidId).order('created_at'),
-        supabase.from('rewards').select('*').eq('kid_id', kidId).order('created_at')
+        listAlarms(kidId),
+        listLocalEvents(familyId),
+        listChallenges(kidId),
+        listRewards(kidId),
+        getICalEvents(settings.icalUrl)
       ])
-      const earnings = calculateEarnings(chores, settings)
-      const stars = await starsFor(kidId, chores, settings)
-      const todayCompletions = chores.weekday.completions[getTodayKey()] || []
-      const icalEvents = await getICalEvents(settings.icalUrl)
-      const events = [...(localEventsRow.data || []), ...icalEvents].sort((a, b) => a.date.localeCompare(b.date))
-      res.setHeader('Cache-Control', 'private, max-age=60, stale-while-revalidate=120')
+      const { stars, ...choresOut } = await choresResponse(kidId, chores, settings, balanceRow)
+      res.setHeader('Cache-Control', 'private, no-store')
       return res.json({
-        chores: { ...chores, earnings, todayCompletions },
-        alarms: alarmsRow.data || [],
-        events,
-        settings: { ...settings, inviteCode: family?.inviteCode, dailyMessage: family?.dailyMessage || '' },
-        balance: balanceRow.data
-          ? { balance: Number(balanceRow.data.balance), transactions: balanceRow.data.transactions || [] }
-          : { balance: 0, transactions: [] },
-        challenges: challengesRow.data || [],
-        rewards: rewardsRow.data || [],
+        chores: choresOut,
+        alarms,
+        events: [...localEvents, ...icalEvents].sort((a, b) => a.date.localeCompare(b.date)),
+        settings: { ...settings, dailyMessage: family?.dailyMessage || '' },
+        balance: formatMoneyRow(balanceRow),
+        challenges,
+        rewards,
         stars
       })
     }
 
-    // GET /api/settings
-    if (method === 'GET' && path === 'settings') {
-      const settings = await getSettings(kidId)
-      const family = await getFamilyInfo(familyId)
-      return res.json({ ...settings, inviteCode: family?.inviteCode, dailyMessage: family?.dailyMessage || '' })
-    }
-
     // PUT /api/admin/settings
     if (method === 'PUT' && path === 'admin/settings') {
+      const b = req.body
       const kidUpdates = {}
       const familyUpdates = {}
-      if (req.body.childName !== undefined) kidUpdates.childName = req.body.childName
-      if (req.body.allowanceAmount !== undefined) kidUpdates.allowanceAmount = Number(req.body.allowanceAmount)
-      if (req.body.deductionPerMissedChore !== undefined) kidUpdates.deductionPerMissedChore = Number(req.body.deductionPerMissedChore)
-      if (req.body.starsPerDay !== undefined) {
-        const sp = Math.round(Number(req.body.starsPerDay))
-        if (isNaN(sp) || sp < 0) return res.status(400).json({ error: 'Invalid stars per day' })
+      if (b.childName !== undefined) {
+        if (!String(b.childName).trim()) return res.status(400).json({ error: 'Name required' })
+        kidUpdates.childName = String(b.childName).trim()
+      }
+      if (b.allowanceAmount !== undefined) kidUpdates.allowanceAmount = Number(b.allowanceAmount)
+      if (b.deductionPerMissedChore !== undefined) kidUpdates.deductionPerMissedChore = Number(b.deductionPerMissedChore)
+      if (b.starsPerDay !== undefined) {
+        const sp = nonNegativeInt(b.starsPerDay)
+        if (sp === null) return res.status(400).json({ error: 'Invalid stars per day' })
         kidUpdates.starsPerDay = sp
       }
-      if (req.body.icalUrl !== undefined) kidUpdates.icalUrl = req.body.icalUrl
-      if (req.body.rewardDescription !== undefined) kidUpdates.rewardDescription = req.body.rewardDescription
-      if (req.body.inviteCode !== undefined) familyUpdates.inviteCode = req.body.inviteCode
-      if (req.body.adminPin !== undefined) familyUpdates.adminPin = req.body.adminPin
-      if (req.body.dailyMessage !== undefined) familyUpdates.dailyMessage = req.body.dailyMessage
-      if (Object.keys(kidUpdates).length > 0) await updateSettings(kidId, kidUpdates)
+      if (b.icalUrl !== undefined) kidUpdates.icalUrl = b.icalUrl
+      if (b.adminPin !== undefined) familyUpdates.adminPin = b.adminPin
+      if (b.dailyMessage !== undefined) familyUpdates.dailyMessage = b.dailyMessage
+      const updated = Object.keys(kidUpdates).length > 0 ? await updateSettings(kidId, kidUpdates) : settings
       if (Object.keys(familyUpdates).length > 0) await updateFamilyInfo(familyId, familyUpdates)
-      const updated = await getSettings(kidId)
       const family = await getFamilyInfo(familyId)
-      return res.json({ ...updated, inviteCode: family?.inviteCode, dailyMessage: family?.dailyMessage || '' })
-    }
-
-    // GET /api/chores
-    if (method === 'GET' && path === 'chores') {
-      const chores = await checkAndResetChores(kidId)
-      const settings = await getSettings(kidId)
-      const earnings = calculateEarnings(chores, settings)
-      const stars = await starsFor(kidId, chores, settings)
-      const todayCompletions = chores.weekday.completions[getTodayKey()] || []
-      return res.json({ ...chores, earnings, stars, todayCompletions })
+      return res.json({ ...updated, dailyMessage: family?.dailyMessage || '' })
     }
 
     // POST /api/chores/weekday/:id/toggle
     if (method === 'POST' && slug[0] === 'chores' && slug[1] === 'weekday' && slug[3] === 'toggle') {
       const id = slug[2]
-      const chores = await checkAndResetChores(kidId)
+      const chores = await checkAndResetChores(kidId, settings)
       const today = getTodayKey()
-      if (!chores.weekday.completions[today]) chores.weekday.completions[today] = []
-      const arr = chores.weekday.completions[today]
-      const idx = arr.indexOf(id)
-      if (idx === -1) arr.push(id)
-      else arr.splice(idx, 1)
-      await writeChores(chores, kidId)
-      const settings = await getSettings(kidId)
-      const earnings = calculateEarnings(chores, settings)
-      const stars = await starsFor(kidId, chores, settings)
-      return res.json({ ...chores, earnings, stars, todayCompletions: arr })
+      const done = chores.weekday.completions[today] || []
+      chores.weekday.completions[today] = done.includes(id) ? done.filter(x => x !== id) : [...done, id]
+      const [, balanceRow] = await Promise.all([writeChores(chores, kidId), getBalanceRow(kidId)])
+      return res.json(await choresResponse(kidId, chores, settings, balanceRow))
     }
 
     // POST /api/chores/weekend/:id/toggle
     if (method === 'POST' && slug[0] === 'chores' && slug[1] === 'weekend' && slug[3] === 'toggle') {
       const id = slug[2]
-      const chores = await checkAndResetChores(kidId)
+      const chores = await checkAndResetChores(kidId, settings)
       if (!chores.weekend.completions) chores.weekend.completions = {}
       chores.weekend.completions[id] = !chores.weekend.completions[id]
-      await writeChores(chores, kidId)
-      const settings = await getSettings(kidId)
-      const earnings = calculateEarnings(chores, settings)
-      const stars = await starsFor(kidId, chores, settings)
-      const todayCompletions = chores.weekday.completions[getTodayKey()] || []
-      return res.json({ ...chores, earnings, stars, todayCompletions })
+      const [, balanceRow] = await Promise.all([writeChores(chores, kidId), getBalanceRow(kidId)])
+      return res.json(await choresResponse(kidId, chores, settings, balanceRow))
     }
 
     // POST /api/chores/celebration-shown
@@ -300,23 +228,16 @@ module.exports = async function handler(req, res) {
       if (type === 'weekend') {
         chores.weekendCelebrationShown = true
       } else {
-        const key = date || getTodayKey()
         if (!chores.celebrationShown) chores.celebrationShown = {}
-        chores.celebrationShown[key] = true
+        chores.celebrationShown[date || getTodayKey()] = true
       }
       await writeChores(chores, kidId)
       return res.json({ success: true })
     }
 
-    // GET /api/alarms
-    if (method === 'GET' && path === 'alarms') {
-      const { data } = await supabase.from('alarms').select('*').eq('kid_id', kidId).order('time')
-      return res.json(data || [])
-    }
-
     // POST /api/admin/alarms
     if (method === 'POST' && path === 'admin/alarms') {
-      const newAlarm = {
+      await supabase.from('alarms').insert({
         kid_id: kidId,
         id: `al${Date.now()}`,
         time: req.body.time,
@@ -324,85 +245,38 @@ module.exports = async function handler(req, res) {
         days: req.body.days || ['mon', 'tue', 'wed', 'thu', 'fri'],
         enabled: true,
         sound: req.body.sound || 'rocket'
-      }
-      await supabase.from('alarms').insert(newAlarm)
-      const { data } = await supabase.from('alarms').select('*').eq('kid_id', kidId).order('time')
-      return res.json(data || [])
+      })
+      return res.json(await listAlarms(kidId))
     }
 
     // PUT or DELETE /api/admin/alarms/:id
     if ((method === 'PUT' || method === 'DELETE') && slug[0] === 'admin' && slug[1] === 'alarms' && slug[2]) {
-      if (method === 'PUT') await supabase.from('alarms').update(req.body).eq('id', slug[2]).eq('kid_id', kidId)
-      else await supabase.from('alarms').delete().eq('id', slug[2]).eq('kid_id', kidId)
-      const { data } = await supabase.from('alarms').select('*').eq('kid_id', kidId).order('time')
-      return res.json(data || [])
-    }
-
-    // GET /api/calendar
-    if (method === 'GET' && path === 'calendar') {
-      const settings = await getSettings(kidId)
-      const { data: localEvents } = await supabase.from('calendar_events').select('*').eq('family_id', familyId).is('source', null)
-      const icalEvents = await getICalEvents(settings.icalUrl)
-      const all = [...(localEvents || []), ...icalEvents].sort((a, b) => a.date.localeCompare(b.date))
-      return res.json(all)
-    }
-
-    // POST /api/admin/calendar
-    if (method === 'POST' && path === 'admin/calendar') {
-      const newEvent = {
-        family_id: familyId,
-        id: `ev${Date.now()}`,
-        title: req.body.title,
-        date: req.body.date,
-        emoji: req.body.emoji || '📅',
-        color: req.body.color || '#4ECDC4'
+      if (method === 'PUT') {
+        const updates = {}
+        for (const k of ['time', 'label', 'days', 'enabled', 'sound']) {
+          if (req.body[k] !== undefined) updates[k] = req.body[k]
+        }
+        await supabase.from('alarms').update(updates).eq('id', slug[2]).eq('kid_id', kidId)
+      } else {
+        await supabase.from('alarms').delete().eq('id', slug[2]).eq('kid_id', kidId)
       }
-      await supabase.from('calendar_events').insert(newEvent)
-      const { data } = await supabase.from('calendar_events').select('*').eq('family_id', familyId).is('source', null)
-      return res.json(data || [])
+      return res.json(await listAlarms(kidId))
     }
 
-    // DELETE /api/admin/calendar/:id
-    if (method === 'DELETE' && slug[0] === 'admin' && slug[1] === 'calendar' && slug[2]) {
-      await supabase.from('calendar_events').delete().eq('id', slug[2]).eq('family_id', familyId)
-      const { data } = await supabase.from('calendar_events').select('*').eq('family_id', familyId).is('source', null)
-      return res.json(data || [])
-    }
-
-    // GET /api/balance
-    if (method === 'GET' && path === 'balance') {
-      const { data } = await supabase.from('balance').select('*').eq('kid_id', kidId).single()
-      return res.json(data ? { balance: Number(data.balance), transactions: data.transactions || [] } : { balance: 0, transactions: [] })
-    }
-
-    // POST /api/admin/balance/spend
-    if (method === 'POST' && path === 'admin/balance/spend') {
-      const amount = Math.round(Number(req.body.amount) * 100) / 100
-      if (isNaN(amount) || amount <= 0) return res.status(400).json({ error: 'Invalid amount' })
-      const { data } = await supabase.from('balance').select('*').eq('kid_id', kidId).single()
-      const newBalance = Math.round((Number(data.balance) - amount) * 100) / 100
-      const transactions = [...(data.transactions || []), {
-        id: `tx${Date.now()}`, type: 'spend', amount,
-        note: req.body.note || 'Purchase',
-        date: new Date().toISOString().split('T')[0]
-      }]
-      if (transactions.length > 50) transactions.splice(0, transactions.length - 50)
-      await supabase.from('balance').update({ balance: newBalance, transactions }).eq('kid_id', kidId)
-      return res.json({ balance: newBalance, transactions })
-    }
-
-    // POST /api/admin/balance/adjust
+    // POST /api/admin/balance/adjust — positive adds money, negative records a spend
     if (method === 'POST' && path === 'admin/balance/adjust') {
       const amount = Math.round(Number(req.body.amount) * 100) / 100
-      if (isNaN(amount)) return res.status(400).json({ error: 'Invalid amount' })
-      const { data } = await supabase.from('balance').select('*').eq('kid_id', kidId).single()
-      const newBalance = Math.round((Number(data.balance) + amount) * 100) / 100
-      const transactions = [...(data.transactions || []), {
-        id: `tx${Date.now()}`, type: 'adjust', amount,
-        note: req.body.note || 'Manual adjustment',
-        date: new Date().toISOString().split('T')[0]
-      }]
-      if (transactions.length > 50) transactions.splice(0, transactions.length - 50)
+      if (isNaN(amount) || amount === 0) return res.status(400).json({ error: 'Enter an amount' })
+      const data = await getBalanceRow(kidId)
+      const newBalance = Math.round((Number(data?.balance || 0) + amount) * 100) / 100
+      const note = typeof req.body.note === 'string' ? req.body.note.trim() : ''
+      const transactions = capList([...(data?.transactions || []), {
+        id: `tx${Date.now()}`,
+        type: amount < 0 ? 'spend' : 'adjust',
+        amount: Math.abs(amount),
+        note: note || (amount < 0 ? 'Spent' : 'Added'),
+        date: getTodayKey()
+      }])
       await supabase.from('balance').update({ balance: newBalance, transactions }).eq('kid_id', kidId)
       return res.json({ balance: newBalance, transactions })
     }
@@ -414,24 +288,21 @@ module.exports = async function handler(req, res) {
       const amount = Math.round(Number(req.body.amount))
       if (isNaN(amount) || amount === 0) return res.status(400).json({ error: 'Enter a number of stars' })
 
-      const chores = await checkAndResetChores(kidId)
-      const settings = await getSettings(kidId)
+      const chores = await checkAndResetChores(kidId, settings)
       const current = await starsFor(kidId, chores, settings)
       if (amount < 0 && -amount > Math.max(0, current.balance)) {
         return res.status(400).json({ error: `Only ${Math.max(0, current.balance)} stars to remove` })
       }
 
       const note = typeof req.body.note === 'string' ? req.body.note.trim() : ''
-      const transactions = [...current.transactions, {
+      const transactions = capList([...current.transactions, {
         id: `st${Date.now()}`,
         type: 'adjust',
         amount,
         title: note || (amount > 0 ? 'Bonus stars' : 'Stars removed'),
         emoji: amount > 0 ? '🌟' : '➖',
         date: getTodayKey()
-      }]
-      if (transactions.length > 50) transactions.splice(0, transactions.length - 50)
-
+      }])
       await supabase.from('balance')
         .update({ stars_banked: current.banked + amount, star_transactions: transactions })
         .eq('kid_id', kidId)
@@ -444,7 +315,7 @@ module.exports = async function handler(req, res) {
       const chores = await getChoresRaw(kidId)
       chores.weekday.items.push({ id: `wd${Date.now()}`, name: req.body.name, emoji: req.body.emoji || '✅' })
       await writeChores(chores, kidId)
-      return res.json(await getChoresRaw(kidId))
+      return res.json(chores)
     }
 
     // DELETE /api/admin/chores/weekday/:id
@@ -452,10 +323,10 @@ module.exports = async function handler(req, res) {
       const chores = await getChoresRaw(kidId)
       chores.weekday.items = chores.weekday.items.filter(c => c.id !== slug[3])
       await writeChores(chores, kidId)
-      return res.json(await getChoresRaw(kidId))
+      return res.json(chores)
     }
 
-    // POST /api/admin/chores/reset
+    // POST /api/admin/chores/reset — clear this week's check marks
     if (method === 'POST' && path === 'admin/chores/reset') {
       const chores = await getChoresRaw(kidId)
       chores.weekday = { ...chores.weekday, completions: {} }
@@ -464,7 +335,7 @@ module.exports = async function handler(req, res) {
       chores.celebrationShown = {}
       chores.weekendCelebrationShown = false
       await writeChores(chores, kidId)
-      return res.json(await getChoresRaw(kidId))
+      return res.json(chores)
     }
 
     // POST /api/admin/chores/weekend/pool
@@ -472,7 +343,7 @@ module.exports = async function handler(req, res) {
       const chores = await getChoresRaw(kidId)
       chores.weekend.pool.push({ id: `we${Date.now()}`, name: req.body.name, emoji: req.body.emoji || '✅' })
       await writeChores(chores, kidId)
-      return res.json(await getChoresRaw(kidId))
+      return res.json(chores)
     }
 
     // DELETE /api/admin/chores/weekend/pool/:id
@@ -483,24 +354,22 @@ module.exports = async function handler(req, res) {
       chores.weekend.active = chores.weekend.active.filter(a => a !== id)
       if (chores.weekend.completions) delete chores.weekend.completions[id]
       await writeChores(chores, kidId)
-      return res.json(await getChoresRaw(kidId))
+      return res.json(chores)
     }
 
     // POST /api/admin/chores/weekend/activate
     if (method === 'POST' && path === 'admin/chores/weekend/activate') {
       const chores = await getChoresRaw(kidId)
       chores.weekend.active = req.body.active || []
-      const newCompletions = {}
-      for (const id of chores.weekend.active) {
-        newCompletions[id] = chores.weekend.completions[id] || false
-      }
-      chores.weekend.completions = newCompletions
+      const completions = {}
+      for (const id of chores.weekend.active) completions[id] = chores.weekend.completions?.[id] || false
+      chores.weekend.completions = completions
       chores.weekendCelebrationShown = false
       await writeChores(chores, kidId)
-      return res.json(await getChoresRaw(kidId))
+      return res.json(chores)
     }
 
-    // POST /api/admin/chores/weekend/custom
+    // POST /api/admin/chores/weekend/custom — one-off chore, active immediately
     if (method === 'POST' && path === 'admin/chores/weekend/custom') {
       const chores = await getChoresRaw(kidId)
       const newChore = { id: `we${Date.now()}`, name: req.body.name, emoji: req.body.emoji || '✅', temporary: true }
@@ -509,82 +378,98 @@ module.exports = async function handler(req, res) {
       chores.weekend.completions[newChore.id] = false
       chores.weekendCelebrationShown = false
       await writeChores(chores, kidId)
-      return res.json(await getChoresRaw(kidId))
+      return res.json(chores)
     }
 
-    // GET /api/challenges
-    if (method === 'GET' && path === 'challenges') {
-      const { data } = await supabase.from('challenges').select('*').eq('kid_id', kidId).order('created_at')
-      return res.json(data || [])
-    }
-
-    // POST /api/admin/challenges
+    // POST /api/admin/challenges — `reward` is a number of stars
     if (method === 'POST' && path === 'admin/challenges') {
       const { title, emoji, reward } = req.body
       if (!title) return res.status(400).json({ error: 'Title required' })
+      const stars = nonNegativeInt(reward)
+      if (stars === null) return res.status(400).json({ error: 'Invalid star reward' })
       await supabase.from('challenges').insert({
         id: `ch${Date.now()}`,
         kid_id: kidId,
         title,
         emoji: emoji || '💪',
-        reward: reward || 0,
+        reward: stars,
         completed: false
       })
-      const { data } = await supabase.from('challenges').select('*').eq('kid_id', kidId).order('created_at')
-      return res.json(data || [])
+      return res.json(await listChallenges(kidId))
     }
 
     // DELETE /api/admin/challenges/:id
     if (method === 'DELETE' && slug[0] === 'admin' && slug[1] === 'challenges' && slug[2]) {
       await supabase.from('challenges').delete().eq('id', slug[2]).eq('kid_id', kidId)
-      const { data } = await supabase.from('challenges').select('*').eq('kid_id', kidId).order('created_at')
-      return res.json(data || [])
+      return res.json(await listChallenges(kidId))
     }
 
-    // POST /api/admin/challenges/reset — uncheck all completed
+    // POST /api/admin/challenges/reset — uncheck all so they can be done again.
+    // Stars already earned are kept.
     if (method === 'POST' && path === 'admin/challenges/reset') {
       await supabase.from('challenges').update({ completed: false }).eq('kid_id', kidId)
-      const { data } = await supabase.from('challenges').select('*').eq('kid_id', kidId).order('created_at')
-      return res.json(data || [])
+      return res.json(await listChallenges(kidId))
     }
 
-    // POST /api/challenges/:id/complete — toggle complete
+    // POST /api/challenges/:id/complete — kid toggles a challenge. Checking it
+    // banks its stars; unchecking takes them back, so tapping can't farm stars.
     if (method === 'POST' && slug[0] === 'challenges' && slug[2] === 'complete') {
-      const { data: existing } = await supabase.from('challenges').select('completed').eq('id', slug[1]).eq('kid_id', kidId).single()
-      if (!existing) return res.status(404).json({ error: 'Not found' })
-      await supabase.from('challenges').update({ completed: !existing.completed }).eq('id', slug[1])
-      const { data } = await supabase.from('challenges').select('*').eq('kid_id', kidId).order('created_at')
-      return res.json(data || [])
+      const id = slug[1]
+      const { data: challenge } = await supabase.from('challenges').select('*').eq('id', id).eq('kid_id', kidId).single()
+      if (!challenge) return res.status(404).json({ error: 'Not found' })
+      const nowCompleted = !challenge.completed
+      const reward = Math.round(Number(challenge.reward || 0))
+
+      const [chores, balanceRow] = await Promise.all([
+        checkAndResetChores(kidId, settings),
+        getBalanceRow(kidId),
+        supabase.from('challenges').update({ completed: nowCompleted }).eq('id', id).eq('kid_id', kidId)
+      ])
+
+      let row = balanceRow
+      if (reward > 0 && balanceRow) {
+        let transactions = [...(balanceRow.star_transactions || [])]
+        if (nowCompleted) {
+          transactions.push({
+            id: `st${Date.now()}`, type: 'challenge', challengeId: id, amount: reward,
+            title: challenge.title, emoji: challenge.emoji, date: getTodayKey()
+          })
+        } else {
+          // Undo the matching credit rather than logging a second line.
+          const idx = transactions.map(t => t.challengeId).lastIndexOf(id)
+          if (idx !== -1) transactions.splice(idx, 1)
+        }
+        transactions = capList(transactions)
+        const banked = Number(balanceRow.stars_banked || 0) + (nowCompleted ? reward : -reward)
+        await supabase.from('balance').update({ stars_banked: banked, star_transactions: transactions }).eq('kid_id', kidId)
+        row = { ...balanceRow, stars_banked: banked, star_transactions: transactions }
+      }
+
+      const [challenges, stars] = await Promise.all([
+        listChallenges(kidId),
+        starsFor(kidId, chores, settings, row)
+      ])
+      return res.json({ challenges, stars })
     }
 
-    // GET /api/rewards
-    if (method === 'GET' && path === 'rewards') {
-      const { data } = await supabase.from('rewards').select('*').eq('kid_id', kidId).order('created_at')
-      return res.json(data || [])
-    }
-
-    // POST /api/admin/rewards
+    // POST /api/admin/rewards — rewards cost stars
     if (method === 'POST' && path === 'admin/rewards') {
-      const { title, emoji, price, starCost } = req.body
+      const { title, emoji, starCost } = req.body
       if (!title) return res.status(400).json({ error: 'Title required' })
-      const cents = Math.round(Number(price || 0) * 100) / 100
-      if (isNaN(cents) || cents < 0) return res.status(400).json({ error: 'Invalid price' })
-      const stars = Math.round(Number(starCost || 0))
-      if (isNaN(stars) || stars < 0) return res.status(400).json({ error: 'Invalid star cost' })
+      const stars = nonNegativeInt(starCost)
+      if (stars === null) return res.status(400).json({ error: 'Invalid star cost' })
       await supabase.from('rewards').insert({
         id: `rw${Date.now()}`,
         kid_id: kidId,
         title,
         emoji: emoji || '🎁',
-        price: cents,
+        price: 0,
         star_cost: stars
       })
-      const { data } = await supabase.from('rewards').select('*').eq('kid_id', kidId).order('created_at')
-      return res.json(data || [])
+      return res.json(await listRewards(kidId))
     }
 
-    // PUT /api/admin/rewards/:id — edit title/emoji/price/star cost in place, so a
-    // parent can put a star cost on rewards that already exist without re-creating them.
+    // PUT /api/admin/rewards/:id — edit in place
     if (method === 'PUT' && slug[0] === 'admin' && slug[1] === 'rewards' && slug[2]) {
       const updates = {}
       if (req.body.title !== undefined) {
@@ -592,33 +477,26 @@ module.exports = async function handler(req, res) {
         updates.title = req.body.title
       }
       if (req.body.emoji !== undefined) updates.emoji = req.body.emoji || '🎁'
-      if (req.body.price !== undefined) {
-        const cents = Math.round(Number(req.body.price) * 100) / 100
-        if (isNaN(cents) || cents < 0) return res.status(400).json({ error: 'Invalid price' })
-        updates.price = cents
-      }
       if (req.body.starCost !== undefined) {
-        const stars = Math.round(Number(req.body.starCost))
-        if (isNaN(stars) || stars < 0) return res.status(400).json({ error: 'Invalid star cost' })
+        const stars = nonNegativeInt(req.body.starCost)
+        if (stars === null) return res.status(400).json({ error: 'Invalid star cost' })
         updates.star_cost = stars
       }
       if (Object.keys(updates).length > 0) {
         await supabase.from('rewards').update(updates).eq('id', slug[2]).eq('kid_id', kidId)
       }
-      const { data } = await supabase.from('rewards').select('*').eq('kid_id', kidId).order('created_at')
-      return res.json(data || [])
+      return res.json(await listRewards(kidId))
     }
 
     // DELETE /api/admin/rewards/:id
     if (method === 'DELETE' && slug[0] === 'admin' && slug[1] === 'rewards' && slug[2]) {
       await supabase.from('rewards').delete().eq('id', slug[2]).eq('kid_id', kidId)
-      const { data } = await supabase.from('rewards').select('*').eq('kid_id', kidId).order('created_at')
-      return res.json(data || [])
+      return res.json(await listRewards(kidId))
     }
 
-    // POST /api/rewards/:id/redeem — kid-facing star redemption.
-    // No admin/ prefix, so it clears the kid∈family check without needing the PIN.
-    // The reward stays in the catalog and can be earned again.
+    // POST /api/rewards/:id/redeem — the kid spends stars. The balance is always
+    // recomputed here; the client's number is never trusted. The reward stays
+    // in the shop and can be earned again.
     if (method === 'POST' && slug[0] === 'rewards' && slug[2] === 'redeem') {
       const { data: reward } = await supabase.from('rewards').select('*').eq('id', slug[1]).eq('kid_id', kidId).single()
       if (!reward) return res.status(404).json({ error: 'Reward not found' })
@@ -626,48 +504,23 @@ module.exports = async function handler(req, res) {
       const cost = Math.round(Number(reward.star_cost))
       if (isNaN(cost) || cost <= 0) return res.status(400).json({ error: 'This reward has no star cost yet' })
 
-      // Recompute the balance server-side. Never trust a client-sent number, and
-      // never rely on the UI having hidden the button.
-      const chores = await checkAndResetChores(kidId)
-      const settings = await getSettings(kidId)
+      const chores = await checkAndResetChores(kidId, settings)
       const current = await starsFor(kidId, chores, settings)
       if (cost > current.balance) return res.status(400).json({ error: 'Not enough stars yet!' })
 
-      const transactions = [...current.transactions, {
+      const transactions = capList([...current.transactions, {
         id: `st${Date.now()}`,
         rewardId: reward.id,
         title: reward.title,
         emoji: reward.emoji,
         cost,
         date: getTodayKey()
-      }]
-      if (transactions.length > 50) transactions.splice(0, transactions.length - 50)
-
+      }])
       await supabase.from('balance')
         .update({ stars_spent: current.spent + cost, star_transactions: transactions })
         .eq('kid_id', kidId)
 
       return res.json(await starsFor(kidId, chores, settings))
-    }
-
-    // POST /api/admin/rewards/:id/redeem — debit the savings jar, keep the reward in the catalog
-    if (method === 'POST' && slug[0] === 'admin' && slug[1] === 'rewards' && slug[3] === 'redeem') {
-      const { data: reward } = await supabase.from('rewards').select('*').eq('id', slug[2]).eq('kid_id', kidId).single()
-      if (!reward) return res.status(404).json({ error: 'Reward not found' })
-      const amount = Math.round(Number(reward.price) * 100) / 100
-      if (isNaN(amount) || amount <= 0) return res.status(400).json({ error: 'Invalid price' })
-      const { data } = await supabase.from('balance').select('*').eq('kid_id', kidId).single()
-      const current = Number(data?.balance || 0)
-      if (amount > current) return res.status(400).json({ error: 'Not enough in the savings jar' })
-      const newBalance = Math.round((current - amount) * 100) / 100
-      const transactions = [...(data.transactions || []), {
-        id: `tx${Date.now()}`, type: 'spend', amount,
-        note: `${reward.emoji} ${reward.title}`,
-        date: new Date().toISOString().split('T')[0]
-      }]
-      if (transactions.length > 50) transactions.splice(0, transactions.length - 50)
-      await supabase.from('balance').update({ balance: newBalance, transactions }).eq('kid_id', kidId)
-      return res.json({ balance: newBalance, transactions })
     }
 
     res.status(404).json({ error: 'Not found' })
