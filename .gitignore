@@ -3,7 +3,7 @@ dist/
 .env
 .env.local
 .vercel/
-data/
+/data/
 
 .vercel
 .worktrees/

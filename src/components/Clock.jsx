@@ -1,4 +1,6 @@
 import { useState, useEffect } from 'react'
+import VerseOfTheDay from './VerseOfTheDay'
+import { localDateKey } from '../utils/dates'
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const MONTHS = [
@@ -6,23 +8,6 @@ const MONTHS = [
   'July', 'August', 'September', 'October', 'November', 'December'
 ]
 
-const QUOTES = [
-  "You are braver than you believe! 🦁",
-  "Every big job starts with one small step. 🚀",
-  "You've got this — one chore at a time! ⭐",
-  "Hard work today means fun time tomorrow! 🎉",
-  "You're doing awesome — keep it up! 💪",
-  "Champions do their chores first! 🏆",
-  "Small wins add up to big victories! 🌟",
-  "Be the superhero of your own story! 🦸",
-  "Today is a great day to be great! ✨",
-  "You make this family proud every single day! ❤️",
-  "Believe in yourself — you're unstoppable! 🌈",
-  "Great things happen when you try your best! 🎯",
-  "You're stronger than any chore on that list! 💥",
-  "One task at a time — you've totally got this! 🎈",
-  "Helping out makes you a real-life hero! 🌠",
-]
 
 function getGreeting(hour) {
   if (hour < 5)  return '🌙 Good Night'
@@ -53,16 +38,15 @@ export default function Clock({ childName, message }) {
   const greeting = getGreeting(now.getHours())
   const dateStr = `${DAYS[now.getDay()]}, ${MONTHS[now.getMonth()]} ${now.getDate()}`
 
-  // Derived from `now` so it changes at midnight on a kiosk that never reloads.
-  const dayNumber = Math.floor(new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 86400000)
-  const displayMessage = message?.trim() || QUOTES[dayNumber % QUOTES.length]
+  const parentMessage = message?.trim()
 
   return (
     <>
-      {/* Left: greeting + quote */}
+      {/* Left: greeting, parent's message (if any), verse of the day */}
       <div className="clock-left">
         <div className="clock-greeting">{greeting}, {childName}!</div>
-        <div className="clock-quote">{displayMessage}</div>
+        {parentMessage && <div className="clock-quote">{parentMessage}</div>}
+        <VerseOfTheDay dateKey={localDateKey(now)} />
       </div>
 
       {/* Center: big time + date */}

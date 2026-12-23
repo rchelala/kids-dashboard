@@ -177,6 +177,7 @@ html, body, #root {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0; /* lets the verse line truncate instead of widening the column */
 }
 
 .clock-quote {
@@ -184,6 +185,9 @@ html, body, #root {
   font-weight: 700;
   color: var(--teal);
   opacity: 0.9;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Center slot: big time + date */
@@ -1884,3 +1888,73 @@ label.admin-label {
   border: 3px solid transparent;
 }
 .color-option.selected { border-color: white; }
+
+/* ── Verse of the day ─────────────────────────────────────────────────────── */
+.verse-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  background: rgba(255,255,255,0.06);
+  border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 99px;
+  padding: 5px 12px;
+  color: #fde68a;
+  font-family: var(--font);
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.verse-line:active { background: rgba(255,255,255,0.14); }
+.verse-line-text { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+
+/* Opaque, no blur, no animation: Pi-safe. Sits below the alarm (200). */
+.verse-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  background: rgba(8, 11, 26, 0.95);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  touch-action: manipulation;
+}
+.verse-modal {
+  background: var(--card-bg);
+  border: 1px solid rgba(253, 230, 138, 0.35);
+  border-top: 3px solid var(--gold);
+  border-radius: 24px;
+  padding: 28px 32px;
+  max-width: 640px;
+  width: 100%;
+  max-height: 94vh;
+  overflow-y: auto;
+  text-align: center;
+}
+.verse-modal-label {
+  font-size: 0.85rem; font-weight: 800; letter-spacing: 1.5px;
+  text-transform: uppercase; color: var(--text-muted); margin-bottom: 14px;
+}
+.verse-modal-text { font-size: 1.6rem; font-weight: 800; line-height: 1.35; color: #fff; }
+.verse-modal-ref { margin-top: 10px; font-size: 1.1rem; font-weight: 700; color: var(--gold); }
+.verse-modal-explain {
+  margin-top: 20px; padding: 14px 18px; border-radius: 16px;
+  background: rgba(78, 205, 196, 0.1); border: 1px solid rgba(78, 205, 196, 0.3);
+  font-size: 1.1rem; font-weight: 600; line-height: 1.45; text-align: left;
+}
+.verse-modal-explain-title { font-weight: 800; color: var(--teal); margin-bottom: 4px; }
+.verse-modal-close {
+  margin-top: 20px; background: var(--gold); color: #1a1000; border: none;
+  border-radius: 99px; padding: 12px 40px; font-size: 1.1rem; font-weight: 900;
+  font-family: var(--font); cursor: pointer; touch-action: manipulation;
+}
+@media (max-height: 650px) {
+  .verse-line { font-size: 0.75rem; padding: 3px 10px; }
+  .verse-modal { padding: 18px 22px; }
+  .verse-modal-text { font-size: 1.3rem; }
+  .verse-modal-explain { font-size: 1rem; margin-top: 12px; }
+  .verse-modal-close { margin-top: 12px; }
+}

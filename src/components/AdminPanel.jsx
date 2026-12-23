@@ -152,7 +152,7 @@ function SettingsForm({ settings, call, onSaved }) {
       </div>
 
       <div className="admin-section-title admin-gap">Message on the dashboard</div>
-      <Hint>Shared by every kid. Leave it empty to show a daily quote instead.</Hint>
+      <Hint>Shared by every kid. Shows above the verse of the day. Leave it empty to show just the verse.</Hint>
       <div className="admin-form-row">
         <div className="admin-input-group">
           <input className="admin-input" placeholder="e.g. Have an amazing day! 🚀" value={form.dailyMessage} onChange={set('dailyMessage')} />
