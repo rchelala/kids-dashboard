@@ -20,7 +20,7 @@ export default function ChallengePanel({ challenges, onToggle }) {
         <div key={c.id} className="challenge-item" onClick={() => onToggle(c.id)}>
           <span className="challenge-emoji">{c.emoji}</span>
           <span className="challenge-title">{c.title}</span>
-          {c.reward > 0 && <span className="challenge-reward">+${Number(c.reward).toFixed(2)}</span>}
+          {c.reward > 0 && <span className="challenge-reward">+{Math.round(c.reward)} ⭐</span>}
           <span className="challenge-check" />
         </div>
       ))}
@@ -28,7 +28,7 @@ export default function ChallengePanel({ challenges, onToggle }) {
         <div key={c.id} className="challenge-item completed" onClick={() => onToggle(c.id)}>
           <span className="challenge-emoji">{c.emoji}</span>
           <span className="challenge-title">{c.title}</span>
-          {c.reward > 0 && <span className="challenge-reward">+${Number(c.reward).toFixed(2)}</span>}
+          {c.reward > 0 && <span className="challenge-reward">+{Math.round(c.reward)} ⭐</span>}
           <span className="challenge-check">✓</span>
         </div>
       ))}

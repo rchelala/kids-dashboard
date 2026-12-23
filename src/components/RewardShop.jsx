@@ -44,9 +44,11 @@ export default function RewardShop({ rewards, balance, stars, onRedeem }) {
     flashTimer.current = setTimeout(() => setFlashId(null), FLASH_MS)
   }
 
-  // The star total shows even with an empty catalog — it's the only place it
-  // appears, so hiding it here would leave no way to see how many he has.
-  if (rewards.length === 0) {
+  // A reward with no star cost can't be redeemed, so the kid doesn't see it.
+  const cost = r => Number(r.star_cost || 0)
+  const priced = rewards.filter(r => cost(r) > 0)
+
+  if (priced.length === 0) {
     return (
       <div className="reward-list">
         <div className="reward-stars">⭐ {starBalance} {starBalance === 1 ? 'star' : 'stars'}</div>
@@ -60,10 +62,8 @@ export default function RewardShop({ rewards, balance, stars, onRedeem }) {
     )
   }
 
-  const cost = r => Number(r.star_cost || 0)
-  const affordable = rewards.filter(r => cost(r) > 0 && cost(r) <= starBalance)
-  const locked = rewards.filter(r => cost(r) > 0 && cost(r) > starBalance)
-  const unpriced = rewards.filter(r => cost(r) === 0)
+  const affordable = priced.filter(r => cost(r) <= starBalance)
+  const locked = priced.filter(r => cost(r) > starBalance)
 
   return (
     <div className="reward-list">
@@ -96,17 +96,8 @@ export default function RewardShop({ rewards, balance, stars, onRedeem }) {
         </div>
       ))}
 
-      {unpriced.map(r => (
-        <div key={r.id} className="reward-item">
-          <span className="reward-emoji">{r.emoji}</span>
-          <span className="reward-title">{r.title}</span>
-          <span className="reward-price">${Number(r.price).toFixed(2)}</span>
-        </div>
-      ))}
-
-      {/* Portalled to <body>: the enclosing .card sets backdrop-filter, which makes
-          it the containing block for fixed-position children — without this the
-          dialog would be trapped inside the right panel instead of covering the screen. */}
+      {/* Portalled to <body> so the dialog covers the whole screen no matter what
+          the enclosing card's styles do to fixed positioning. */}
       {confirming && createPortal(
         <div
           className="reward-confirm-overlay"

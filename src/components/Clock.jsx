@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect } from 'react'
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const MONTHS = [
@@ -53,12 +53,9 @@ export default function Clock({ childName, message }) {
   const greeting = getGreeting(now.getHours())
   const dateStr = `${DAYS[now.getDay()]}, ${MONTHS[now.getMonth()]} ${now.getDate()}`
 
-  const quote = useMemo(() => {
-    const dayOfYear = Math.floor(Date.now() / 86400000)
-    return QUOTES[dayOfYear % QUOTES.length]
-  }, [])
-
-  const displayMessage = message?.trim() || quote
+  // Derived from `now` so it changes at midnight on a kiosk that never reloads.
+  const dayNumber = Math.floor(new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 86400000)
+  const displayMessage = message?.trim() || QUOTES[dayNumber % QUOTES.length]
 
   return (
     <>

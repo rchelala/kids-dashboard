@@ -1,25 +1,19 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react'
 import { supabase } from './lib/supabase'
+import { localDateKey, isWeekend } from './utils/dates'
 import Clock from './components/Clock'
 import ChoreList from './components/ChoreList'
 import CalendarView from './components/CalendarView'
 import AlarmDisplay from './components/AlarmDisplay'
 import Celebration from './components/Celebration'
-import AdminPanel from './components/AdminPanel'
 import AuthFlow from './components/AuthFlow'
 import WeatherWidget from './components/WeatherWidget'
 import AvatarCharacter from './components/AvatarCharacter'
 
+// Only parents open this, so the kiosk doesn't load it up front.
+const AdminPanel = lazy(() => import('./components/AdminPanel'))
+
 const DAY_MAP = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
-
-function getTodayKey() {
-  return new Date().toISOString().split('T')[0]
-}
-
-function isWeekend() {
-  const d = new Date().getDay()
-  return d === 0 || d === 6
-}
 
 // Active hours: 5:30am - 6:30pm. Outside this window the kiosk stops polling
 // to keep Vercel function invocations under the free-tier limit. The local
@@ -48,25 +42,45 @@ function saveDismissedAlarms(keys) {
   try { localStorage.setItem(DISMISSED_KEY, JSON.stringify([...keys])) } catch {}
 }
 
+// Progress on each list. The daily list is due every day; the weekend list only
+// exists on Sat/Sun.
+function listProgress(chores) {
+  const todayDone = chores?.todayCompletions || []
+  const daily = chores?.weekday?.items || []
+  const active = isWeekend() ? (chores?.weekend?.active || []) : []
+  const weekendDone = chores?.weekend?.completions || {}
+  return {
+    daily: { total: daily.length, done: daily.filter(c => todayDone.includes(c.id)).length },
+    weekend: { total: active.length, done: active.filter(id => weekendDone[id]).length }
+  }
+}
+
 function deriveChoreState(chores) {
   if (!chores) return 'some'
-  const isAfter10am = new Date().getHours() >= 10
+  const { daily, weekend } = listProgress(chores)
+  const total = daily.total + weekend.total
+  const done = daily.done + weekend.done
+  if (total === 0) return 'some'
+  if (done === total) return 'all'
+  if (done > 0) return 'some'
+  return new Date().getHours() >= 10 ? 'none' : 'some'
+}
 
-  if (!isWeekend()) {
-    const todayDone = chores.todayCompletions || []
-    const items = chores.weekday?.items || []
-    if (items.length === 0) return 'some'
-    if (items.every(c => todayDone.includes(c.id))) return 'all'
-    if (items.some(c => todayDone.includes(c.id))) return 'some'
-    return isAfter10am ? 'none' : 'some'
-  } else {
-    const active = chores.weekend?.active || []
-    const completions = chores.weekend?.completions || {}
-    if (active.length === 0) return 'some'
-    if (active.every(id => completions[id])) return 'all'
-    if (active.some(id => completions[id])) return 'some'
-    return isAfter10am ? 'none' : 'some'
+// Flip one chore locally so the check mark appears before the server answers.
+function flipChore(chores, kind, id) {
+  if (!chores) return chores
+  if (kind === 'weekday') {
+    const today = localDateKey()
+    const done = chores.todayCompletions || []
+    const next = done.includes(id) ? done.filter(x => x !== id) : [...done, id]
+    return {
+      ...chores,
+      todayCompletions: next,
+      weekday: { ...chores.weekday, completions: { ...chores.weekday.completions, [today]: next } }
+    }
   }
+  const completions = chores.weekend?.completions || {}
+  return { ...chores, weekend: { ...chores.weekend, completions: { ...completions, [id]: !completions[id] } } }
 }
 
 export default function App() {
@@ -87,6 +101,7 @@ export default function App() {
   const [dismissedAlarms, setDismissedAlarms] = useState(loadDismissedAlarms)
   const [lastChoreCheckedAt, setLastChoreCheckedAt] = useState(null)
   const [justLoggedIn, setJustLoggedIn] = useState(false)
+  const inFlight = useRef(new Set()) // taps waiting on the server, to ignore repeats
 
   function handleReady(ctx) {
     authCtxRef.current = ctx
@@ -118,15 +133,16 @@ export default function App() {
     if (!authCtxRef.current) return
     try {
       const res = await authFetch('/api/snapshot')
+      if (!res.ok) throw new Error(`snapshot ${res.status}`)
       const data = await res.json()
-      if (data.chores) setChores(data.chores)
-      if (data.alarms) setAlarms(data.alarms)
-      if (data.events) setEvents(data.events)
-      if (data.settings) setSettings(data.settings)
-      if (data.balance) setBalance(data.balance)
-      setChallenges(Array.isArray(data.challenges) ? data.challenges : [])
-      setRewards(Array.isArray(data.rewards) ? data.rewards : [])
-      if (data.stars) setStars(data.stars)
+      setChores(data.chores)
+      setAlarms(data.alarms || [])
+      setEvents(data.events || [])
+      setSettings(data.settings)
+      setBalance(data.balance)
+      setChallenges(data.challenges || [])
+      setRewards(data.rewards || [])
+      setStars(data.stars)
     } catch (err) {
       console.error('Failed to fetch data:', err)
     }
@@ -166,45 +182,37 @@ export default function App() {
     return () => clearInterval(id)
   }, [alarms, dismissedAlarms])
 
-  function checkCelebration(updated) {
-    const today = getTodayKey()
-    if (!isWeekend()) {
-      const todayDone = updated.todayCompletions || []
-      const items = updated.weekday?.items || []
-      const allDone = items.length > 0 && items.every(c => todayDone.includes(c.id))
-      if (allDone && !updated.celebrationShown?.[today]) {
+  function checkCelebration(updated, kind) {
+    const { daily, weekend } = listProgress(updated)
+    if (kind === 'weekday') {
+      const today = localDateKey()
+      if (daily.total > 0 && daily.done === daily.total && !updated.celebrationShown?.[today]) {
         setShowCelebration({ type: 'daily', date: today })
       }
-    } else {
-      const active = updated.weekend?.active || []
-      const completions = updated.weekend?.completions || {}
-      const allDone = active.length > 0 && active.every(id => completions[id])
-      if (allDone && !updated.weekendCelebrationShown) {
-        setShowCelebration({ type: 'weekend' })
-      }
+    } else if (weekend.total > 0 && weekend.done === weekend.total && !updated.weekendCelebrationShown) {
+      setShowCelebration({ type: 'weekend' })
     }
   }
 
-  const handleWeekdayToggle = async (choreId) => {
+  const handleChoreToggle = async (kind, choreId) => {
+    const key = `${kind}:${choreId}`
+    if (inFlight.current.has(key)) return
+    inFlight.current.add(key)
+    setChores(prev => flipChore(prev, kind, choreId))
+    setLastChoreCheckedAt(Date.now())
     try {
-      const res = await authFetch(`/api/chores/weekday/${choreId}/toggle`, { method: 'POST' })
-      const updated = await res.json()
+      const res = await authFetch(`/api/chores/${kind}/${choreId}/toggle`, { method: 'POST' })
+      if (!res.ok) throw new Error(`toggle ${res.status}`)
+      const { stars: newStars, ...updated } = await res.json()
       setChores(updated)
-      if (updated.stars) setStars(updated.stars)
-      setLastChoreCheckedAt(Date.now())
-      checkCelebration(updated)
-    } catch (err) { console.error(err) }
-  }
-
-  const handleWeekendToggle = async (choreId) => {
-    try {
-      const res = await authFetch(`/api/chores/weekend/${choreId}/toggle`, { method: 'POST' })
-      const updated = await res.json()
-      setChores(updated)
-      if (updated.stars) setStars(updated.stars)
-      setLastChoreCheckedAt(Date.now())
-      checkCelebration(updated)
-    } catch (err) { console.error(err) }
+      if (newStars) setStars(newStars)
+      checkCelebration(updated, kind)
+    } catch (err) {
+      console.error(err)
+      setChores(prev => flipChore(prev, kind, choreId)) // undo the optimistic flip
+    } finally {
+      inFlight.current.delete(key)
+    }
   }
 
   // Returns null on success, or a message the confirm dialog shows to the kid.
@@ -221,27 +229,39 @@ export default function App() {
     }
   }
 
-  const handleCelebrationDone = async () => {
+  const handleCelebrationDone = useCallback(async () => {
     const celebration = showCelebration
     setShowCelebration(null)
     if (!celebration) return
-    await authFetch('/api/chores/celebration-shown', {
-      method: 'POST',
-      body: JSON.stringify({ type: celebration.type, date: celebration.date })
-    })
     setChores(prev => {
       if (!prev) return prev
       if (celebration.type === 'weekend') return { ...prev, weekendCelebrationShown: true }
       return { ...prev, celebrationShown: { ...prev.celebrationShown, [celebration.date]: true } }
     })
-  }
+    await authFetch('/api/chores/celebration-shown', {
+      method: 'POST',
+      body: JSON.stringify({ type: celebration.type, date: celebration.date })
+    }).catch(console.error)
+  }, [showCelebration, authFetch])
 
   const handleChallengeToggle = async (challengeId) => {
+    const key = `challenge:${challengeId}`
+    if (inFlight.current.has(key)) return
+    inFlight.current.add(key)
+    const flip = list => list.map(c => c.id === challengeId ? { ...c, completed: !c.completed } : c)
+    setChallenges(flip)
     try {
       const res = await authFetch(`/api/challenges/${challengeId}/complete`, { method: 'POST' })
-      const updated = await res.json()
-      setChallenges(Array.isArray(updated) ? updated : [])
-    } catch (err) { console.error(err) }
+      if (!res.ok) throw new Error(`challenge ${res.status}`)
+      const data = await res.json()
+      setChallenges(data.challenges || [])
+      if (data.stars) setStars(data.stars)
+    } catch (err) {
+      console.error(err)
+      setChallenges(flip)
+    } finally {
+      inFlight.current.delete(key)
+    }
   }
 
   const handleDismissAlarm = () => {
@@ -261,7 +281,7 @@ export default function App() {
   }
 
   const handleSwitchKid = () => {
-    // Reset auth context — AuthFlow will reuse the existing session and show kid picker
+    // Reset auth context — AuthFlow reuses the existing session and shows the kid picker
     setAuthCtx(null)
     authCtxRef.current = null
   }
@@ -288,19 +308,29 @@ export default function App() {
 
       <div className="kiosk-layout">
         <div className="header-card">
-          <Clock childName={authCtx.kid.name} message={settings?.dailyMessage} />
+          <Clock childName={settings.childName || authCtx.kid.name} message={settings.dailyMessage} />
           <WeatherWidget />
         </div>
         <div className="middle-section">
           <div className="left-panel">
             <ChoreList
               chores={chores}
-              onWeekdayToggle={handleWeekdayToggle}
-              onWeekendToggle={handleWeekendToggle}
+              stars={stars}
+              balance={balance}
+              onWeekdayToggle={id => handleChoreToggle('weekday', id)}
+              onWeekendToggle={id => handleChoreToggle('weekend', id)}
             />
           </div>
           <div className="right-panel">
-            <CalendarView events={events} challenges={challenges} onChallengeToggle={handleChallengeToggle} rewards={rewards} balance={balance} stars={stars} onRedeemReward={handleRedeemReward} />
+            <CalendarView
+              events={events}
+              challenges={challenges}
+              onChallengeToggle={handleChallengeToggle}
+              rewards={rewards}
+              balance={balance}
+              stars={stars}
+              onRedeemReward={handleRedeemReward}
+            />
           </div>
         </div>
         <div className="bottom-section">
@@ -310,7 +340,7 @@ export default function App() {
 
       {showCelebration && chores && (
         <Celebration
-          childName={authCtx.kid.name}
+          childName={settings.childName || authCtx.kid.name}
           earnings={chores.earnings?.earnings}
           allowance={settings.allowanceAmount}
           type={showCelebration.type}
@@ -320,21 +350,22 @@ export default function App() {
       )}
 
       {showAdmin && (
-        <AdminPanel
-          chores={chores}
-          alarms={alarms}
-          events={events}
-          settings={settings}
-          balance={balance}
-          challenges={challenges}
-          rewards={rewards}
-          stars={stars}
-          kid={authCtx.kid}
-          familyId={authCtx.familyId}
-          authFetch={authFetch}
-          onClose={handleAdminClose}
-          onSwitchKid={handleSwitchKid}
-        />
+        <Suspense fallback={null}>
+          <AdminPanel
+            chores={chores}
+            alarms={alarms}
+            events={events}
+            settings={settings}
+            balance={balance}
+            challenges={challenges}
+            rewards={rewards}
+            stars={stars}
+            kid={authCtx.kid}
+            authFetch={authFetch}
+            onClose={handleAdminClose}
+            onSwitchKid={handleSwitchKid}
+          />
+        </Suspense>
       )}
 
       <AvatarCharacter

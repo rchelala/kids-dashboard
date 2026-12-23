@@ -3,15 +3,26 @@ import { SOUND_OPTIONS, playSound } from '../utils/sounds'
 
 const CHORE_EMOJIS = ['🛏️', '💩', '🐾', '🧹', '🍽️', '🐕', '🐈', '🌿', '🚿', '👕', '📚', '🗑️', '🧺', '✅', '🚗', '🪴', '🪣', '🧽']
 const EVENT_EMOJIS = ['🎂', '⚽', '🎮', '🏥', '🏫', '🎉', '🎵', '✈️', '🏖️', '🎁', '📅', '🦷', '💉', '🎭']
+const CHALLENGE_EMOJIS = ['💪', '🏃', '🤸', '🧘', '🚴', '🏋️', '⭐', '🔥', '🎯', '🏆', '🦁', '🚀', '🌟', '💥', '🎉']
+const REWARD_EMOJIS = ['🎁', '🎮', '🍦', '🎬', '🧸', '🍕', '🚲', '📱', '🎨', '🎸', '⚽', '🛼', '🍿', '🎟️', '💎']
+const KID_EMOJIS = ['⭐', '🚀', '🦁', '🐉', '🦊', '🐬', '🦋', '🎮', '⚽', '🎵', '🌟', '🎯']
 const EVENT_COLORS = ['#4ECDC4', '#FF6B6B', '#A78BFA', '#60A5FA', '#34D399', '#FBBF24', '#F472B6']
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
 const DAY_LABELS = { sun: 'Sun', mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat' }
 
+const TABS = [
+  ['chores', '📋 Chores'],
+  ['weekend', '🌟 Weekend'],
+  ['stars', '⭐ Stars'],
+  ['money', '🐷 Money'],
+  ['alarms', '⏰ Alarms'],
+  ['calendar', '📅 Calendar'],
+  ['settings', '🔧 Settings'],
+]
+
 function formatAlarmTime(timeStr) {
   const [h, m] = timeStr.split(':').map(Number)
-  const ampm = h >= 12 ? 'PM' : 'AM'
-  const hour = h % 12 || 12
-  return `${hour}:${String(m).padStart(2, '0')} ${ampm}`
+  return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`
 }
 
 function formatDate(dateStr) {
@@ -19,438 +30,302 @@ function formatDate(dateStr) {
   return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
-const CHALLENGE_EMOJIS = ['💪', '🏃', '🤸', '🧘', '🚴', '🏋️', '⭐', '🔥', '🎯', '🏆', '🦁', '🚀', '🌟', '💥', '🎉']
-const REWARD_EMOJIS = ['🎁', '🎮', '🍦', '🎬', '🧸', '🍕', '🚲', '📱', '🎨', '🎸', '⚽', '🛼', '🍿', '🎟️', '💎']
+const money = n => `$${Number(n || 0).toFixed(2)}`
 
-export default function AdminPanel({ chores, alarms, events, settings, balance, challenges, rewards, stars, kid, familyId, authFetch, onClose, onSwitchKid }) {
+function EmojiPicker({ options, value, onChange }) {
+  return (
+    <div className="emoji-picker">
+      {options.map(em => (
+        <span key={em} className={`emoji-option ${value === em ? 'selected' : ''}`} onClick={() => onChange(em)}>{em}</span>
+      ))}
+    </div>
+  )
+}
+
+const Hint = ({ children }) => <div className="admin-hint">{children}</div>
+const Empty = ({ children }) => <div className="admin-empty">{children}</div>
+
+// Name + emoji form used for chores, rewards and challenges. `extra` renders
+// additional inputs (like a star count) between the name and the buttons.
+function AddForm({ placeholder, emojis, defaultEmoji, onAdd, extra, buttons }) {
+  const [name, setName] = useState('')
+  const [emoji, setEmoji] = useState(defaultEmoji)
+  const submit = async (handler = onAdd) => {
+    if (!name.trim()) return
+    const ok = await handler(name.trim(), emoji)
+    if (ok !== false) { setName(''); setEmoji(defaultEmoji) }
+  }
+  return (
+    <>
+      <div className="admin-form-row">
+        <div className="admin-input-group">
+          <input
+            className="admin-input"
+            placeholder={placeholder}
+            value={name}
+            onChange={e => setName(e.target.value)}
+            onKeyDown={e => e.key === 'Enter' && submit()}
+          />
+        </div>
+        {extra}
+        {buttons
+          ? buttons.map(([label, handler, cls]) => (
+            <button key={label} className={cls || 'admin-btn-add'} onClick={() => submit(handler)}>{label}</button>
+          ))
+          : <button className="admin-btn-add" onClick={() => submit()}>Add</button>}
+      </div>
+      <EmojiPicker options={emojis} value={emoji} onChange={setEmoji} />
+    </>
+  )
+}
+
+// Amount field with add/subtract buttons, so nobody has to type a minus sign
+// on the touchscreen. Used for both stars and dollars.
+function AdjustForm({ label, inputMode, step, placeholder, notePlaceholder, addLabel, subtractLabel, onAdjust }) {
+  const [amount, setAmount] = useState('')
+  const [note, setNote] = useState('')
+  const go = async sign => {
+    const n = Math.abs(Number(amount))
+    if (!n) return
+    if (await onAdjust(sign * n, note.trim()) !== false) { setAmount(''); setNote('') }
+  }
+  return (
+    <div className="admin-form-row">
+      <div className="admin-input-group" style={{ maxWidth: 110 }}>
+        <label className="admin-label">{label}</label>
+        <input type="number" inputMode={inputMode} min="0" step={step} className="admin-input"
+          placeholder={placeholder} value={amount} onChange={e => setAmount(e.target.value)} />
+      </div>
+      <div className="admin-input-group">
+        <label className="admin-label">Note</label>
+        <input className="admin-input" placeholder={notePlaceholder} value={note} onChange={e => setNote(e.target.value)} />
+      </div>
+      <button className="admin-btn-add" onClick={() => go(1)}>{addLabel}</button>
+      <button className="admin-btn-danger" onClick={() => go(-1)}>{subtractLabel}</button>
+    </div>
+  )
+}
+
+function SettingsForm({ settings, call, onSaved }) {
+  const [form, setForm] = useState({
+    childName: settings?.childName || '',
+    allowanceAmount: settings?.allowanceAmount ?? 3,
+    deductionPerMissedChore: settings?.deductionPerMissedChore ?? 0.25,
+    starsPerDay: settings?.starsPerDay ?? 5,
+    dailyMessage: settings?.dailyMessage || '',
+  })
+  const [pin, setPin] = useState('')
+  const [saved, setSaved] = useState(false)
+  const set = key => e => setForm(f => ({ ...f, [key]: e.target.value }))
+
+  async function save(overrides = {}) {
+    const body = { ...form, ...overrides, dailyMessage: (overrides.dailyMessage ?? form.dailyMessage).trim() }
+    if (pin.trim()) body.adminPin = pin.trim()
+    const data = await call('/api/admin/settings', 'PUT', body)
+    if (!data) return
+    onSaved(data)
+    setForm(f => ({ ...f, dailyMessage: data.dailyMessage }))
+    setPin('')
+    setSaved(true)
+    setTimeout(() => setSaved(false), 2000)
+  }
+
+  return (
+    <>
+      <div className="admin-input-group">
+        <label className="admin-label">Name</label>
+        <input className="admin-input" value={form.childName} onChange={set('childName')} />
+      </div>
+      <div className="admin-form-row">
+        <div className="admin-input-group">
+          <label className="admin-label">Weekly allowance ($)</label>
+          <input type="number" inputMode="decimal" className="admin-input" min="0" step="0.50" value={form.allowanceAmount} onChange={set('allowanceAmount')} />
+        </div>
+        <div className="admin-input-group">
+          <label className="admin-label">Minus per missed chore ($)</label>
+          <input type="number" inputMode="decimal" className="admin-input" min="0" step="0.05" value={form.deductionPerMissedChore} onChange={set('deductionPerMissedChore')} />
+        </div>
+        <div className="admin-input-group">
+          <label className="admin-label">⭐ per full day</label>
+          <input type="number" inputMode="numeric" className="admin-input" min="0" step="1" value={form.starsPerDay} onChange={set('starsPerDay')} />
+        </div>
+      </div>
+
+      <div className="admin-section-title admin-gap">Message on the dashboard</div>
+      <Hint>Shared by every kid. Leave it empty to show a daily quote instead.</Hint>
+      <div className="admin-form-row">
+        <div className="admin-input-group">
+          <input className="admin-input" placeholder="e.g. Have an amazing day! 🚀" value={form.dailyMessage} onChange={set('dailyMessage')} />
+        </div>
+        {settings?.dailyMessage && (
+          <button className="admin-btn-secondary" onClick={() => save({ dailyMessage: '' })}>Clear</button>
+        )}
+      </div>
+
+      <div className="admin-section-title admin-gap">Settings PIN</div>
+      <div className="admin-input-group">
+        <input type="password" className="admin-input" placeholder="Type a new PIN to change it" value={pin} onChange={e => setPin(e.target.value)} />
+      </div>
+
+      <button className="admin-btn-add admin-gap" onClick={() => save()}>{saved ? '✅ Saved!' : 'Save'}</button>
+    </>
+  )
+}
+
+export default function AdminPanel({ chores, alarms, events, settings, balance, challenges, rewards, stars, kid, authFetch, onClose, onSwitchKid }) {
   const [authed, setAuthed] = useState(false)
   const [password, setPassword] = useState('')
   const [pwError, setPwError] = useState('')
   const [tab, setTab] = useState('chores')
 
-  // Kid selector — manage any kid's data from within the panel
   const [allKids, setAllKids] = useState([kid])
   const [managingKidId, setManagingKidId] = useState(kid.id)
 
-  // Wrap authFetch to always use the currently managed kid
-  const adminFetch = (url, options = {}) => {
-    const headers = { ...(options.headers || {}), 'x-kid-id': managingKidId }
-    return authFetch(url, { ...options, headers })
+  // Everything about the kid being managed. Starts from the dashboard's data
+  // and is replaced wholesale when switching to another kid.
+  const [d, setD] = useState({ kidId: kid.id, chores, alarms, events, settings, balance, challenges, rewards, stars })
+  const patch = updates => setD(prev => ({ ...prev, ...updates }))
+  const name = d.settings?.childName || 'your kid'
+
+  // One request helper: sends the managed kid, parses JSON, reports errors.
+  // Returns the response body, or null on failure.
+  async function call(url, method = 'POST', body) {
+    try {
+      const res = await authFetch(url, {
+        method,
+        headers: { 'x-kid-id': managingKidId },
+        body: body === undefined ? undefined : JSON.stringify(body)
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok) { alert(data?.error || `Something went wrong (${res.status})`); return null }
+      return data
+    } catch (err) {
+      console.error(err)
+      alert('Could not reach the server. Try again.')
+      return null
+    }
   }
 
-  // Load all kids once authed
   useEffect(() => {
     if (!authed) return
-    authFetch('/api/families/kids').then(r => r.json()).then(setAllKids)
+    authFetch('/api/families/kids').then(r => r.json()).then(setAllKids).catch(console.error)
   }, [authed])
 
-  // Reload kid-specific data only when switching to a different kid
   useEffect(() => {
-    if (!authed || managingKidId === kid.id) return
-    Promise.all([
-      adminFetch('/api/chores').then(r => r.json()),
-      adminFetch('/api/alarms').then(r => r.json()),
-      adminFetch('/api/balance').then(r => r.json()),
-      adminFetch('/api/challenges').then(r => r.json()),
-      adminFetch('/api/rewards').then(r => r.json()),
-    ]).then(([c, a, b, ch, rw]) => {
-      setLocalChores(c)
-      if (c?.stars) setLocalStars(c.stars)
-      setLocalAlarms(a)
-      setLocalBalance(b)
-      setLocalChallenges(Array.isArray(ch) ? ch : [])
-      setLocalRewards(Array.isArray(rw) ? rw : [])
-    }).catch(console.error)
+    if (!authed || managingKidId === d.kidId) return
+    call('/api/snapshot', 'GET').then(data => {
+      if (data) setD({ ...data, kidId: managingKidId })
+    })
   }, [managingKidId, authed])
-
-  // Local state mirrors
-  const [localChores, setLocalChores] = useState(chores)
-  const [localAlarms, setLocalAlarms] = useState(alarms)
-  const [localEvents, setLocalEvents] = useState(events)
-  const [localBalance, setLocalBalance] = useState(balance)
-  const [localStars, setLocalStars] = useState(stars)
-
-  // Weekday chore form
-  const [newWdName, setNewWdName] = useState('')
-  const [newWdEmoji, setNewWdEmoji] = useState('✅')
-
-  // Weekend pool form
-  const [newWeEmoji, setNewWeEmoji] = useState('✅')
-  const [newWeName, setNewWeName] = useState('')
-
-  // Weekend custom chore form
-  const [customChoreName, setCustomChoreName] = useState('')
-  const [customChoreEmoji, setCustomChoreEmoji] = useState('✅')
-
-  // Pending active weekend selection (before saving)
-  const [pendingActive, setPendingActive] = useState(null)
-  const activeWeekend = pendingActive ?? localChores?.weekend?.active ?? []
-
-  // Alarm form
-  const [newAlarmTime, setNewAlarmTime] = useState('06:00')
-  const [newAlarmLabel, setNewAlarmLabel] = useState('Wake up!')
-  const [newAlarmDays, setNewAlarmDays] = useState(['mon', 'tue', 'wed', 'thu', 'fri'])
-  const [newAlarmSound, setNewAlarmSound] = useState('rocket')
-
-  // Calendar form
-  const [newEventTitle, setNewEventTitle] = useState('')
-  const [newEventDate, setNewEventDate] = useState('')
-  const [newEventEmoji, setNewEventEmoji] = useState('📅')
-  const [newEventColor, setNewEventColor] = useState('#4ECDC4')
-  const [icalInput, setIcalInput] = useState(settings?.icalUrl || '')
-  const [icalSaved, setIcalSaved] = useState(false)
-
-  // Kids tab
-  const [kids, setKids] = useState(null)
-  const [newKidName, setNewKidName] = useState('')
-  const [newKidEmoji, setNewKidEmoji] = useState('⭐')
-
-  async function loadKids() {
-    if (kids !== null) return
-    const res = await authFetch('/api/families/kids')
-    setKids(await res.json())
-  }
-
-  async function addKid() {
-    if (!newKidName.trim()) return
-    const res = await authFetch('/api/families/kids', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ kidName: newKidName.trim(), kidEmoji: newKidEmoji })
-    })
-    setKids(await res.json())
-    setNewKidName('')
-    setNewKidEmoji('⭐')
-  }
-
-  async function removeKid(targetId) {
-    if (!window.confirm('Remove this kid? This permanently deletes all their chores, balance, and alarms.')) return
-    const res = await authFetch(`/api/families/kids/${targetId}`, { method: 'DELETE' })
-    const remaining = await res.json()
-    setKids(remaining)
-    if (targetId === kid?.id) onSwitchKid?.()
-  }
-
-  // Wallet form
-  const [spendAmount, setSpendAmount] = useState('')
-  const [spendNote, setSpendNote] = useState('')
-  const [adjustAmount, setAdjustAmount] = useState('')
-  const [adjustNote, setAdjustNote] = useState('')
-
-  // Challenges
-  const [localChallenges, setLocalChallenges] = useState(challenges || [])
-  const [newChallengeTitle, setNewChallengeTitle] = useState('')
-  const [newChallengeEmoji, setNewChallengeEmoji] = useState('💪')
-  const [newChallengeReward, setNewChallengeReward] = useState('')
-
-  async function addChallenge() {
-    if (!newChallengeTitle.trim()) return
-    const res = await adminFetch('/api/admin/challenges', {
-      method: 'POST',
-      body: JSON.stringify({ title: newChallengeTitle.trim(), emoji: newChallengeEmoji, reward: newChallengeReward ? Number(newChallengeReward) : 0 })
-    })
-    setLocalChallenges(await res.json())
-    setNewChallengeTitle('')
-    setNewChallengeEmoji('💪')
-    setNewChallengeReward('')
-  }
-
-  async function deleteChallenge(id) {
-    const res = await adminFetch(`/api/admin/challenges/${id}`, { method: 'DELETE' })
-    setLocalChallenges(await res.json())
-  }
-
-  async function resetChallenges() {
-    const res = await adminFetch('/api/admin/challenges/reset', { method: 'POST' })
-    setLocalChallenges(await res.json())
-  }
-
-  // Rewards
-  const [localRewards, setLocalRewards] = useState(rewards || [])
-  const [newRewardTitle, setNewRewardTitle] = useState('')
-  const [newRewardEmoji, setNewRewardEmoji] = useState('🎁')
-  const [newRewardPrice, setNewRewardPrice] = useState('')
-  const [newRewardStars, setNewRewardStars] = useState('')
-
-  async function addReward() {
-    if (!newRewardTitle.trim()) return
-    const res = await adminFetch('/api/admin/rewards', {
-      method: 'POST',
-      body: JSON.stringify({
-        title: newRewardTitle.trim(),
-        emoji: newRewardEmoji,
-        price: newRewardPrice ? Number(newRewardPrice) : 0,
-        starCost: newRewardStars ? Number(newRewardStars) : 0
-      })
-    })
-    const data = await res.json()
-    if (!res.ok) { alert('Error saving reward: ' + (data?.error || res.status)); return }
-    setLocalRewards(data)
-    setNewRewardTitle('')
-    setNewRewardEmoji('🎁')
-    setNewRewardPrice('')
-    setNewRewardStars('')
-  }
-
-  // Set the star cost on an existing reward. A reward with a cost of 0 is not
-  // redeemable by the kid, so this is how a parent turns one on.
-  async function updateRewardStars(id, starCost) {
-    const res = await adminFetch(`/api/admin/rewards/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify({ starCost: Number(starCost) || 0 })
-    })
-    const data = await res.json()
-    if (!res.ok) { alert('Error updating reward: ' + (data?.error || res.status)); return }
-    setLocalRewards(data)
-  }
-
-  async function deleteReward(id) {
-    const res = await adminFetch(`/api/admin/rewards/${id}`, { method: 'DELETE' })
-    const data = await res.json()
-    if (!res.ok) { alert('Error deleting reward: ' + (data?.error || res.status)); return }
-    setLocalRewards(data)
-  }
-
-  async function redeemReward(reward) {
-    const price = Number(reward.price).toFixed(2)
-    if (!window.confirm(`Redeem "${reward.title}" for $${price}? This takes $${price} out of the Savings Jar.`)) return
-    const res = await adminFetch(`/api/admin/rewards/${reward.id}/redeem`, { method: 'POST' })
-    const data = await res.json()
-    if (!res.ok) { alert('Could not redeem: ' + (data?.error || res.status)); return }
-    setLocalBalance(data)
-  }
-
-  // Manual star adjustment. sign is +1 (add) or -1 (remove), so the parent never
-  // has to type a minus sign on the touchscreen.
-  const [starAdjustAmount, setStarAdjustAmount] = useState('')
-  const [starAdjustNote, setStarAdjustNote] = useState('')
-
-  async function adjustStars(sign) {
-    const n = Math.abs(Math.round(Number(starAdjustAmount)))
-    if (!n) return
-    const res = await adminFetch('/api/admin/stars/adjust', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ amount: sign * n, note: starAdjustNote.trim() })
-    })
-    const data = await res.json()
-    if (!res.ok) { alert('Could not adjust stars: ' + (data?.error || res.status)); return }
-    setLocalStars(data)
-    setStarAdjustAmount(''); setStarAdjustNote('')
-  }
-
-  // Settings form
-  const [newName, setNewName] = useState('')
-  const [newAllowance, setNewAllowance] = useState('')
-  const [newDeduction, setNewDeduction] = useState('')
-  const [newStarsPerDay, setNewStarsPerDay] = useState('')
-  const [newAdminPin, setNewAdminPin] = useState('')
-  const [newInviteCode, setNewInviteCode] = useState('')
-  const [newDailyMessage, setNewDailyMessage] = useState('')
-  const [settingsSaved, setSettingsSaved] = useState(false)
-
-  // ── Auth ────────────────────────────────────────────────────────────────────
 
   async function handleLogin(e) {
     e.preventDefault()
-    const res = await authFetch('/api/admin/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password })
-    })
+    const res = await authFetch('/api/admin/login', { method: 'POST', body: JSON.stringify({ password }) })
     if (res.ok) { setAuthed(true); setPwError('') }
-    else { setPwError('Wrong password. Try again.'); setPassword('') }
+    else { setPwError('Wrong PIN. Try again.'); setPassword('') }
   }
 
-  // ── Weekday chores ───────────────────────────────────────────────────────────
+  // ── Chores ──────────────────────────────────────────────────────────────────
 
-  async function addWeekdayChore() {
-    if (!newWdName.trim()) return
-    const res = await adminFetch('/api/admin/chores/weekday', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: newWdName.trim(), emoji: newWdEmoji })
-    })
-    const data = await res.json()
-    if (!res.ok) { alert('Error saving chore: ' + (data?.error || res.status)); return }
-    setLocalChores(data)
-    setNewWdName('')
-    setNewWdEmoji('✅')
+  async function choreCall(url, method, body) {
+    const data = await call(url, method, body)
+    if (data) patch({ chores: { ...d.chores, ...data } })
+    return !!data
   }
 
-  async function deleteWeekdayChore(id) {
-    const res = await adminFetch(`/api/admin/chores/weekday/${id}`, { method: 'DELETE' })
-    setLocalChores(await res.json())
+  const pool = d.chores?.weekend?.pool || []
+  const activeWeekend = d.chores?.weekend?.active || []
+
+  // Weekend picks save on tap. The list updates first so it feels instant.
+  function toggleWeekendChore(id) {
+    const next = activeWeekend.includes(id) ? activeWeekend.filter(x => x !== id) : [...activeWeekend, id]
+    patch({ chores: { ...d.chores, weekend: { ...d.chores.weekend, active: next } } })
+    choreCall('/api/admin/chores/weekend/activate', 'POST', { active: next })
   }
 
-  // ── Weekend pool ─────────────────────────────────────────────────────────────
+  // ── Stars ───────────────────────────────────────────────────────────────────
 
-  async function addToPool() {
-    if (!newWeName.trim()) return
-    const res = await adminFetch('/api/admin/chores/weekend/pool', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: newWeName.trim(), emoji: newWeEmoji })
-    })
-    setLocalChores(await res.json())
-    setNewWeName('')
-    setNewWeEmoji('✅')
-    setPendingActive(null)
+  async function adjustStars(amount, note) {
+    const data = await call('/api/admin/stars/adjust', 'POST', { amount: Math.round(amount), note })
+    if (data) patch({ stars: data })
+    return !!data
   }
 
-  async function removeFromPool(id) {
-    const res = await adminFetch(`/api/admin/chores/weekend/pool/${id}`, { method: 'DELETE' })
-    setLocalChores(await res.json())
-    setPendingActive(null)
+  async function updateRewardStars(id, starCost) {
+    const data = await call(`/api/admin/rewards/${id}`, 'PUT', { starCost })
+    if (data) patch({ rewards: data })
   }
 
-  function toggleWeekendActivation(id) {
-    setPendingActive(prev => {
-      const current = prev ?? localChores?.weekend?.active ?? []
-      return current.includes(id) ? current.filter(x => x !== id) : [...current, id]
-    })
+  // ── Money ───────────────────────────────────────────────────────────────────
+
+  async function adjustMoney(amount, note) {
+    const data = await call('/api/admin/balance/adjust', 'POST', { amount, note })
+    if (data) patch({ balance: data })
+    return !!data
   }
 
-  async function saveWeekendActivation() {
-    const res = await adminFetch('/api/admin/chores/weekend/activate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ active: activeWeekend })
-    })
-    setLocalChores(await res.json())
-    setPendingActive(null)
-  }
+  // ── Alarms ──────────────────────────────────────────────────────────────────
 
-  async function addCustomWeekendChore() {
-    if (!customChoreName.trim()) return
-    const res = await adminFetch('/api/admin/chores/weekend/custom', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: customChoreName.trim(), emoji: customChoreEmoji })
-    })
-    setLocalChores(await res.json())
-    setCustomChoreName('')
-    setCustomChoreEmoji('✅')
-    setPendingActive(null)
-  }
-
-  async function resetWeek() {
-    const res = await adminFetch('/api/admin/chores/reset', { method: 'POST' })
-    setLocalChores(await res.json())
-  }
-
-  // ── Alarms ───────────────────────────────────────────────────────────────────
+  const [newAlarm, setNewAlarm] = useState({ time: '06:00', label: 'Wake up!', days: ['mon', 'tue', 'wed', 'thu', 'fri'], sound: 'rocket' })
 
   async function addAlarm() {
-    if (!newAlarmTime || newAlarmDays.length === 0) return
-    const res = await adminFetch('/api/admin/alarms', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ time: newAlarmTime, label: newAlarmLabel, days: newAlarmDays, sound: newAlarmSound })
-    })
-    setLocalAlarms(await res.json())
-    setNewAlarmLabel('Wake up!')
-    setNewAlarmTime('06:00')
+    if (!newAlarm.time || newAlarm.days.length === 0) return
+    const data = await call('/api/admin/alarms', 'POST', newAlarm)
+    if (data) { patch({ alarms: data }); setNewAlarm(a => ({ ...a, label: 'Wake up!', time: '06:00' })) }
   }
 
-  async function toggleAlarm(alarm) {
-    const res = await adminFetch(`/api/admin/alarms/${alarm.id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled: !alarm.enabled })
-    })
-    setLocalAlarms(await res.json())
+  async function alarmCall(id, method, body) {
+    const data = await call(`/api/admin/alarms/${id}`, method, body)
+    if (data) patch({ alarms: data })
   }
 
-  async function deleteAlarm(id) {
-    const res = await adminFetch(`/api/admin/alarms/${id}`, { method: 'DELETE' })
-    setLocalAlarms(await res.json())
-  }
+  // ── Calendar ────────────────────────────────────────────────────────────────
 
-  function toggleDay(day) {
-    setNewAlarmDays(prev => prev.includes(day) ? prev.filter(d => d !== day) : [...prev, day])
-  }
-
-  // ── Calendar ─────────────────────────────────────────────────────────────────
+  const [newEvent, setNewEvent] = useState({ title: '', date: '', emoji: '📅', color: '#4ECDC4' })
+  const [icalInput, setIcalInput] = useState(settings?.icalUrl || '')
+  const [icalSaved, setIcalSaved] = useState(false)
+  useEffect(() => { setIcalInput(d.settings?.icalUrl || '') }, [d.settings?.icalUrl])
 
   async function addEvent() {
-    if (!newEventTitle.trim() || !newEventDate) return
-    const res = await authFetch('/api/admin/calendar', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: newEventTitle.trim(), date: newEventDate, emoji: newEventEmoji, color: newEventColor })
-    })
-    setLocalEvents(await res.json())
-    setNewEventTitle('')
-    setNewEventDate('')
+    if (!newEvent.title.trim() || !newEvent.date) return
+    const data = await call('/api/admin/calendar', 'POST', { ...newEvent, title: newEvent.title.trim() })
+    if (data) { patch({ events: data }); setNewEvent(ev => ({ ...ev, title: '', date: '' })) }
   }
 
   async function deleteEvent(id) {
-    const res = await authFetch(`/api/admin/calendar/${id}`, { method: 'DELETE' })
-    setLocalEvents(await res.json())
+    const data = await call(`/api/admin/calendar/${id}`, 'DELETE')
+    if (data) patch({ events: data })
   }
 
   async function saveIcalUrl() {
-    await adminFetch('/api/admin/settings', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ icalUrl: icalInput.trim() || null })
-    })
+    const data = await call('/api/admin/settings', 'PUT', { icalUrl: icalInput.trim() || null })
+    if (!data) return
+    patch({ settings: { ...d.settings, ...data } })
     setIcalSaved(true)
     setTimeout(() => setIcalSaved(false), 2000)
   }
 
-  // ── Wallet ───────────────────────────────────────────────────────────────────
+  // ── Kids ────────────────────────────────────────────────────────────────────
 
-  async function logSpend() {
-    const amt = parseFloat(spendAmount)
-    if (isNaN(amt) || amt <= 0) return
-    const res = await adminFetch('/api/admin/balance/spend', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ amount: amt, note: spendNote.trim() || 'Purchase' })
-    })
-    setLocalBalance(await res.json())
-    setSpendAmount(''); setSpendNote('')
+  async function addKid(kidName, kidEmoji) {
+    const data = await call('/api/families/kids', 'POST', { kidName, kidEmoji })
+    if (data) setAllKids(data)
+    return !!data
   }
 
-  async function adjustBalance() {
-    const amt = parseFloat(adjustAmount)
-    if (isNaN(amt)) return
-    const res = await adminFetch('/api/admin/balance/adjust', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ amount: amt, note: adjustNote.trim() || 'Manual adjustment' })
-    })
-    setLocalBalance(await res.json())
-    setAdjustAmount(''); setAdjustNote('')
+  async function removeKid(target) {
+    if (!window.confirm(`Remove ${target.name}? This permanently deletes all their chores, stars, money and alarms.`)) return
+    const data = await call(`/api/families/kids/${target.id}`, 'DELETE')
+    if (!data) return
+    setAllKids(data)
+    if (target.id === kid.id) onSwitchKid?.()
+    else if (target.id === managingKidId) setManagingKidId(kid.id)
   }
 
-  // ── Settings ─────────────────────────────────────────────────────────────────
+  // ── Render ──────────────────────────────────────────────────────────────────
 
-  async function saveSettings() {
-    const body = {}
-    if (newName.trim()) body.childName = newName.trim()
-    if (newAllowance) body.allowanceAmount = Number(newAllowance)
-    if (newDeduction) body.deductionPerMissedChore = Number(newDeduction)
-    if (newStarsPerDay !== '') body.starsPerDay = Number(newStarsPerDay)
-    if (newAdminPin.trim()) body.adminPin = newAdminPin.trim()
-    if (newInviteCode.trim()) body.inviteCode = newInviteCode.trim().toUpperCase()
-    if (newDailyMessage !== '') body.dailyMessage = newDailyMessage.trim()
-    if (Object.keys(body).length === 0) return
-    await adminFetch('/api/admin/settings', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    })
-    setSettingsSaved(true)
-    setTimeout(() => setSettingsSaved(false), 2000)
-    setNewName(''); setNewAllowance(''); setNewDeduction(''); setNewAdminPin(''); setNewInviteCode(''); setNewDailyMessage('')
-  }
-
-  // ─── Render ───────────────────────────────────────────────────────────────
-
-  const pool = localChores?.weekend?.pool || []
+  const starBalance = Math.max(0, Number(d.stars?.balance || 0))
+  const manualEvents = (d.events || []).filter(e => !e.source).sort((a, b) => a.date.localeCompare(b.date))
 
   return (
     <div className="admin-overlay">
@@ -458,14 +333,8 @@ export default function AdminPanel({ chores, alarms, events, settings, balance, 
         <div className="admin-header">
           <span className="admin-title">⚙️ Parent Settings</span>
           {authed && allKids.length > 1 && (
-            <select
-              className="admin-kid-select"
-              value={managingKidId}
-              onChange={e => setManagingKidId(e.target.value)}
-            >
-              {allKids.map(k => (
-                <option key={k.id} value={k.id}>{k.emoji} {k.name}</option>
-              ))}
+            <select className="admin-kid-select" value={managingKidId} onChange={e => setManagingKidId(e.target.value)}>
+              {allKids.map(k => <option key={k.id} value={k.id}>{k.emoji} {k.name}</option>)}
             </select>
           )}
           <button className="admin-close-btn" onClick={onClose}>✕</button>
@@ -474,534 +343,176 @@ export default function AdminPanel({ chores, alarms, events, settings, balance, 
         {!authed ? (
           <form className="password-form" onSubmit={handleLogin}>
             <h2>🔒 Parent Access</h2>
-            <p>Enter your password to continue</p>
-            <input
-              className="pw-input"
-              type="password"
-              placeholder="Password"
-              value={password}
-              onChange={e => setPassword(e.target.value)}
-              autoFocus
-            />
+            <p>Enter your PIN to continue</p>
+            <input className="pw-input" type="password" placeholder="PIN" value={password} onChange={e => setPassword(e.target.value)} autoFocus />
             {pwError && <div className="pw-error">{pwError}</div>}
             <button type="submit" className="pw-submit-btn">Unlock</button>
           </form>
         ) : (
           <>
             <div className="admin-tabs">
-              {['chores', 'weekend', 'alarms', 'calendar', 'challenges', 'rewards', 'wallet', 'history', 'kids', 'settings'].map(t => (
-                <button
-                  key={t}
-                  className={`tab-btn ${tab === t ? 'active' : ''}`}
-                  onClick={() => { setTab(t); if (t === 'kids') loadKids() }}
-                >
-                  {{ chores: '📋 Everyday', weekend: '🌟 Weekend', alarms: '⏰ Alarms', calendar: '📅 Calendar', challenges: '💪 Challenges', rewards: '🎁 Rewards', wallet: '🐷 Wallet', history: '📊 History', kids: '👶 Kids', settings: '🔧 Settings' }[t]}
-                </button>
+              {TABS.map(([t, label]) => (
+                <button key={t} className={`tab-btn ${tab === t ? 'active' : ''}`} onClick={() => setTab(t)}>{label}</button>
               ))}
             </div>
 
             <div className="admin-body">
+              {d.kidId !== managingKidId && <Empty>Loading…</Empty>}
 
-              {/* ── WEEKDAY CHORES ────────────────────────────────────────── */}
-              {tab === 'chores' && (
+              {/* ── CHORES ─────────────────────────────────────────────── */}
+              {d.kidId === managingKidId && tab === 'chores' && (
                 <>
-                  <div className="admin-section-title">Add Everyday Chore</div>
-                  <div className="admin-form-row" style={{ alignItems: 'flex-start' }}>
-                    <div className="admin-input-group">
-                      <label className="admin-label">Name</label>
-                      <input
-                        className="admin-input"
-                        placeholder="e.g. Make bed"
-                        value={newWdName}
-                        onChange={e => setNewWdName(e.target.value)}
-                        onKeyDown={e => e.key === 'Enter' && addWeekdayChore()}
-                      />
-                    </div>
-                    <button className="admin-btn-add" onClick={addWeekdayChore}>Add</button>
-                  </div>
-                  <div>
-                    <label className="admin-label">Emoji</label>
-                    <div className="emoji-picker">
-                      {CHORE_EMOJIS.map(em => (
-                        <span key={em} className={`emoji-option ${newWdEmoji === em ? 'selected' : ''}`} onClick={() => setNewWdEmoji(em)}>{em}</span>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="admin-section-title" style={{ marginTop: 12 }}>Current Everyday Chores</div>
-                  <div className="admin-list">
-                    {(localChores?.weekday?.items || []).map(chore => (
+                  <div className="admin-section-title">Every-day chores</div>
+                  <Hint>Due every day, weekends too. Finishing all of them earns {d.stars?.starsPerDay ?? 5} ⭐.</Hint>
+                  <AddForm
+                    placeholder="e.g. Make bed"
+                    emojis={CHORE_EMOJIS}
+                    defaultEmoji="✅"
+                    onAdd={(n, emoji) => choreCall('/api/admin/chores/weekday', 'POST', { name: n, emoji })}
+                  />
+                  <div className="admin-list admin-gap">
+                    {(d.chores?.weekday?.items || []).map(chore => (
                       <div key={chore.id} className="admin-list-item">
-                        <span style={{ fontSize: '1.4rem' }}>{chore.emoji}</span>
-                        <div className="admin-list-item-info">{chore.name}
-                          <div className="admin-list-item-sub">Daily — Every Day</div>
-                        </div>
-                        <button className="admin-btn-danger" onClick={() => deleteWeekdayChore(chore.id)}>Remove</button>
+                        <span className="admin-item-emoji">{chore.emoji}</span>
+                        <div className="admin-list-item-info">{chore.name}</div>
+                        <button className="admin-btn-danger" onClick={() => choreCall(`/api/admin/chores/weekday/${chore.id}`, 'DELETE')}>Remove</button>
                       </div>
                     ))}
+                    {!d.chores?.weekday?.items?.length && <Empty>No chores yet</Empty>}
                   </div>
-
-                  <div style={{ marginTop: 12, paddingTop: 8, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+                  <div className="admin-divider">
                     <button
                       className="admin-btn-secondary"
-                      onClick={() => { if (window.confirm('Reset all chore completions for this week?')) resetWeek() }}
+                      onClick={() => window.confirm("Clear all of this week's check marks?") && choreCall('/api/admin/chores/reset', 'POST')}
                     >
-                      🔄 Reset This Week's Completions
+                      🔄 Clear this week's check marks
                     </button>
                   </div>
                 </>
               )}
 
-              {/* ── WEEKEND CHORES ────────────────────────────────────────── */}
-              {tab === 'weekend' && (
+              {/* ── WEEKEND ────────────────────────────────────────────── */}
+              {d.kidId === managingKidId && tab === 'weekend' && (
                 <>
-                  {/* This Weekend section */}
-                  <div className="admin-section-title">This Weekend's Chores</div>
-                  <div style={{ fontSize: '0.85rem', color: 'rgba(255,255,255,0.5)', marginBottom: 8 }}>
-                    Check which chores Asher should do this weekend
-                  </div>
-                  {pool.length === 0 ? (
-                    <div style={{ color: 'rgba(255,255,255,0.4)', fontSize: '0.9rem', marginBottom: 8 }}>
-                      Add chores to the pool below first
-                    </div>
-                  ) : (
-                    <>
-                      <div className="admin-list">
-                        {pool.map(chore => (
-                          <div
-                            key={chore.id}
-                            className="admin-list-item"
-                            style={{ cursor: 'pointer' }}
-                            onClick={() => toggleWeekendActivation(chore.id)}
-                          >
-                            <span style={{ fontSize: '1.4rem' }}>{chore.emoji}</span>
-                            <span className="admin-list-item-info">{chore.name}</span>
-                            <span style={{ fontSize: '1.4rem' }}>
-                              {activeWeekend.includes(chore.id) ? '✅' : '⬜'}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                      {pendingActive !== null && (
-                        <button className="admin-btn-add" style={{ marginTop: 8 }} onClick={saveWeekendActivation}>
-                          Save This Weekend's Selection
-                        </button>
-                      )}
-                    </>
-                  )}
-
-                  {/* Custom one-off */}
-                  <div className="admin-section-title" style={{ marginTop: 16 }}>Add One-Off Chore This Weekend</div>
-                  <div style={{ fontSize: '0.85rem', color: 'rgba(255,255,255,0.5)', marginBottom: 8 }}>
-                    Adds to pool and activates immediately
-                  </div>
-                  <div className="admin-form-row">
-                    <div className="admin-input-group">
-                      <input
-                        className="admin-input"
-                        placeholder="e.g. Wash the car"
-                        value={customChoreName}
-                        onChange={e => setCustomChoreName(e.target.value)}
-                        onKeyDown={e => e.key === 'Enter' && addCustomWeekendChore()}
-                      />
-                    </div>
-                    <button className="admin-btn-add" onClick={addCustomWeekendChore}>Add & Activate</button>
-                  </div>
-                  <div>
-                    <label className="admin-label">Emoji</label>
-                    <div className="emoji-picker">
-                      {CHORE_EMOJIS.map(em => (
-                        <span key={em} className={`emoji-option ${customChoreEmoji === em ? 'selected' : ''}`} onClick={() => setCustomChoreEmoji(em)}>{em}</span>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Pool management */}
-                  <div style={{ marginTop: 16, paddingTop: 8, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
-                    <div className="admin-section-title">Manage Chore Pool</div>
-                    <div className="admin-form-row" style={{ alignItems: 'flex-start' }}>
-                      <div className="admin-input-group">
-                        <label className="admin-label">Add to Pool</label>
-                        <input
-                          className="admin-input"
-                          placeholder="e.g. Vacuum living room"
-                          value={newWeName}
-                          onChange={e => setNewWeName(e.target.value)}
-                          onKeyDown={e => e.key === 'Enter' && addToPool()}
-                        />
-                      </div>
-                      <button className="admin-btn-add" onClick={addToPool}>Add</button>
-                    </div>
-                    <div>
-                      <label className="admin-label">Emoji</label>
-                      <div className="emoji-picker">
-                        {CHORE_EMOJIS.map(em => (
-                          <span key={em} className={`emoji-option ${newWeEmoji === em ? 'selected' : ''}`} onClick={() => setNewWeEmoji(em)}>{em}</span>
-                        ))}
-                      </div>
-                    </div>
-                    {pool.length > 0 && (
-                      <div className="admin-list" style={{ marginTop: 8 }}>
-                        {pool.map(chore => (
-                          <div key={chore.id} className="admin-list-item">
-                            <span style={{ fontSize: '1.4rem' }}>{chore.emoji}</span>
-                            <span className="admin-list-item-info">{chore.name}</span>
-                            <button className="admin-btn-danger" onClick={() => removeFromPool(chore.id)}>Remove</button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
-
-              {/* ── ALARMS ───────────────────────────────────────────────── */}
-              {tab === 'alarms' && (
-                <>
-                  <div className="admin-section-title">Add a New Alarm</div>
-                  <div className="admin-form-row">
-                    <div className="admin-input-group">
-                      <label className="admin-label">Time</label>
-                      <input type="time" className="admin-input" value={newAlarmTime} onChange={e => setNewAlarmTime(e.target.value)} />
-                    </div>
-                    <div className="admin-input-group">
-                      <label className="admin-label">Label</label>
-                      <input className="admin-input" placeholder="Wake up!" value={newAlarmLabel} onChange={e => setNewAlarmLabel(e.target.value)} />
-                    </div>
-                    <button className="admin-btn-add" onClick={addAlarm}>Add</button>
-                  </div>
-                  <div>
-                    <label className="admin-label">Days</label>
-                    <div className="days-grid">
-                      {DAYS.map(d => (
-                        <span key={d} className={`day-chip ${newAlarmDays.includes(d) ? 'selected' : ''}`} onClick={() => toggleDay(d)}>
-                          {DAY_LABELS[d]}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                  <div style={{ marginTop: 8 }}>
-                    <label className="admin-label">Alarm Sound</label>
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                      {SOUND_OPTIONS.map(s => (
-                        <button
-                          key={s.id}
-                          className={`day-chip ${newAlarmSound === s.id ? 'selected' : ''}`}
-                          onClick={() => { setNewAlarmSound(s.id); playSound(s.id) }}
-                          style={{ fontSize: '0.85rem' }}
-                        >
-                          {s.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="admin-section-title" style={{ marginTop: 12 }}>Active Alarms</div>
-                  {localAlarms.length === 0 ? (
-                    <div style={{ color: 'rgba(255,255,255,0.4)', fontSize: '0.9rem' }}>No alarms yet</div>
-                  ) : (
-                    <div className="admin-list">
-                      {localAlarms.map(alarm => (
-                        <div key={alarm.id} className="admin-list-item">
-                          <div className="admin-list-item-info">
-                            <div>{formatAlarmTime(alarm.time)} — {alarm.label}</div>
-                            <div className="admin-list-item-sub">
-                              {alarm.days.map(d => DAY_LABELS[d]).join(', ')} · {SOUND_OPTIONS.find(s => s.id === alarm.sound)?.label || '🎵 Default'}
-                            </div>
-                          </div>
-                          <label className="toggle">
-                            <input type="checkbox" checked={alarm.enabled} onChange={() => toggleAlarm(alarm)} />
-                            <span className="toggle-slider" />
-                          </label>
-                          <button className="admin-btn-danger" onClick={() => deleteAlarm(alarm.id)}>Delete</button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </>
-              )}
-
-              {/* ── CALENDAR ─────────────────────────────────────────────── */}
-              {tab === 'calendar' && (
-                <>
-                  {/* iCal sync */}
-                  <div className="admin-section-title">Google / Apple Calendar Sync</div>
-                  <div style={{ fontSize: '0.85rem', color: 'rgba(255,255,255,0.5)', marginBottom: 8 }}>
-                    Paste your iCal feed URL to auto-sync your calendar events
-                  </div>
-                  <div className="admin-form-row">
-                    <div className="admin-input-group" style={{ flex: 1 }}>
-                      <input
-                        className="admin-input"
-                        placeholder="https://calendar.google.com/calendar/ical/..."
-                        value={icalInput}
-                        onChange={e => setIcalInput(e.target.value)}
-                      />
-                    </div>
-                    <button className="admin-btn-add" onClick={saveIcalUrl}>
-                      {icalSaved ? '✅ Saved!' : 'Save'}
-                    </button>
-                  </div>
-                  <div style={{ fontSize: '0.8rem', color: 'rgba(255,255,255,0.35)', marginBottom: 16 }}>
-                    Google: Calendar Settings → your calendar → "Secret address in iCal format"<br />
-                    Apple: iCloud.com → Calendar → Share → Copy Link
-                  </div>
-
-                  {/* Manual events */}
-                  <div className="admin-section-title">Add an Event Manually</div>
-                  <div className="admin-form-row">
-                    <div className="admin-input-group">
-                      <label className="admin-label">Event Name</label>
-                      <input className="admin-input" placeholder="e.g. Soccer Game" value={newEventTitle} onChange={e => setNewEventTitle(e.target.value)} />
-                    </div>
-                    <div className="admin-input-group" style={{ maxWidth: 160 }}>
-                      <label className="admin-label">Date</label>
-                      <input type="date" className="admin-input" value={newEventDate} onChange={e => setNewEventDate(e.target.value)} />
-                    </div>
-                    <button className="admin-btn-add" onClick={addEvent}>Add</button>
-                  </div>
-                  <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-                    <div>
-                      <label className="admin-label">Emoji</label>
-                      <div className="emoji-picker">
-                        {EVENT_EMOJIS.map(em => (
-                          <span key={em} className={`emoji-option ${newEventEmoji === em ? 'selected' : ''}`} onClick={() => setNewEventEmoji(em)}>{em}</span>
-                        ))}
-                      </div>
-                    </div>
-                    <div>
-                      <label className="admin-label">Color</label>
-                      <div style={{ display: 'flex', gap: 8 }}>
-                        {EVENT_COLORS.map(c => (
-                          <div key={c} onClick={() => setNewEventColor(c)} style={{ width: 28, height: 28, borderRadius: '50%', background: c, cursor: 'pointer', border: newEventColor === c ? '3px solid white' : '3px solid transparent', transition: 'border 0.15s' }} />
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="admin-section-title" style={{ marginTop: 12 }}>Manual Events</div>
-                  {localEvents.filter(e => !e.source).length === 0 ? (
-                    <div style={{ color: 'rgba(255,255,255,0.4)', fontSize: '0.9rem' }}>No manual events yet</div>
-                  ) : (
-                    <div className="admin-list">
-                      {[...localEvents].filter(e => !e.source).sort((a, b) => a.date.localeCompare(b.date)).map(ev => (
-                        <div key={ev.id} className="admin-list-item">
-                          <span style={{ fontSize: '1.4rem' }}>{ev.emoji}</span>
-                          <div className="admin-list-item-info">
-                            {ev.title}
-                            <div className="admin-list-item-sub">{formatDate(ev.date)}</div>
-                          </div>
-                          <button className="admin-btn-danger" onClick={() => deleteEvent(ev.id)}>Delete</button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </>
-              )}
-
-              {/* ── CHALLENGES ───────────────────────────────────────────── */}
-              {tab === 'challenges' && (
-                <>
-                  <div className="admin-section-title">Add Challenge</div>
-                  <div className="admin-form-row" style={{ alignItems: 'flex-start' }}>
-                    <div className="admin-input-group">
-                      <label className="admin-label">Challenge</label>
-                      <input
-                        className="admin-input"
-                        placeholder="e.g. Do 10 push-ups"
-                        value={newChallengeTitle}
-                        onChange={e => setNewChallengeTitle(e.target.value)}
-                        onKeyDown={e => e.key === 'Enter' && addChallenge()}
-                      />
-                    </div>
-                    <div className="admin-input-group" style={{ maxWidth: 100 }}>
-                      <label className="admin-label">Reward $</label>
-                      <input
-                        className="admin-input"
-                        placeholder="0.00"
-                        type="number"
-                        min="0"
-                        step="0.25"
-                        value={newChallengeReward}
-                        onChange={e => setNewChallengeReward(e.target.value)}
-                      />
-                    </div>
-                    <button className="admin-add-btn" onClick={addChallenge}>Add</button>
-                  </div>
-                  <div className="emoji-picker">
-                    {CHALLENGE_EMOJIS.map(e => (
-                      <button key={e} className={`emoji-btn ${newChallengeEmoji === e ? 'selected' : ''}`} onClick={() => setNewChallengeEmoji(e)}>{e}</button>
-                    ))}
-                  </div>
-
-                  <div className="admin-section-title" style={{ marginTop: 16 }}>Active Challenges</div>
-                  {localChallenges.length === 0 && <div className="admin-empty">No challenges yet</div>}
-                  {localChallenges.map(c => (
-                    <div key={c.id} className="admin-list-item">
-                      <span>{c.emoji} {c.title}{c.reward > 0 ? ` (+$${Number(c.reward).toFixed(2)})` : ''}</span>
-                      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                        {c.completed && <span style={{ color: '#34D399', fontSize: '0.8rem' }}>✓ Done</span>}
-                        <button className="admin-delete-btn" onClick={() => deleteChallenge(c.id)}>✕</button>
-                      </div>
-                    </div>
-                  ))}
-                  {localChallenges.some(c => c.completed) && (
-                    <button className="admin-save-btn" style={{ marginTop: 12 }} onClick={resetChallenges}>
-                      Reset All Completed
-                    </button>
-                  )}
-                </>
-              )}
-
-              {/* ── REWARDS ──────────────────────────────────────────────── */}
-              {tab === 'rewards' && (
-                <>
-                  <div className="admin-section-title">Add Reward</div>
-                  <div className="admin-form-row" style={{ alignItems: 'flex-start' }}>
-                    <div className="admin-input-group">
-                      <label className="admin-label">Name</label>
-                      <input
-                        className="admin-input"
-                        placeholder="e.g. Extra screen time"
-                        value={newRewardTitle}
-                        onChange={e => setNewRewardTitle(e.target.value)}
-                        onKeyDown={e => e.key === 'Enter' && addReward()}
-                      />
-                    </div>
-                    <div className="admin-input-group" style={{ maxWidth: 110 }}>
-                      <label className="admin-label">Price ($)</label>
-                      <input
-                        className="admin-input"
-                        type="number"
-                        step="0.25"
-                        min="0"
-                        placeholder="5.00"
-                        value={newRewardPrice}
-                        onChange={e => setNewRewardPrice(e.target.value)}
-                        onKeyDown={e => e.key === 'Enter' && addReward()}
-                      />
-                    </div>
-                    <div className="admin-input-group" style={{ maxWidth: 110 }}>
-                      <label className="admin-label">Stars (⭐)</label>
-                      <input
-                        className="admin-input"
-                        type="number"
-                        step="1"
-                        min="0"
-                        placeholder="10"
-                        value={newRewardStars}
-                        onChange={e => setNewRewardStars(e.target.value)}
-                        onKeyDown={e => e.key === 'Enter' && addReward()}
-                      />
-                    </div>
-                    <button className="admin-btn-add" onClick={addReward}>Add</button>
-                  </div>
-                  <div>
-                    <label className="admin-label">Emoji</label>
-                    <div className="emoji-picker">
-                      {REWARD_EMOJIS.map(em => (
-                        <span key={em} className={`emoji-option ${newRewardEmoji === em ? 'selected' : ''}`} onClick={() => setNewRewardEmoji(em)}>{em}</span>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="admin-section-title" style={{ marginTop: 12 }}>
-                    Reward Shop — ⭐ {Math.max(0, Number(localStars?.balance || 0))} stars · Savings Jar: ${Number(localBalance?.balance || 0).toFixed(2)}
-                  </div>
-                  <div className="admin-list-item-sub" style={{ marginBottom: 8 }}>
-                    Stars are earned by finishing every chore in a day ({localStars?.starsPerDay ?? 5} ⭐ per full day).
-                    Set a star cost below to let {settings?.childName || 'your kid'} redeem a reward themselves.
-                  </div>
-
-                  <div className="admin-section-title" style={{ marginTop: 4 }}>Adjust Stars</div>
-                  <div className="admin-form-row">
-                    <div className="admin-input-group" style={{ maxWidth: 90 }}>
-                      <label className="admin-label">Stars (⭐)</label>
-                      <input
-                        type="number"
-                        className="admin-input"
-                        placeholder="5"
-                        value={starAdjustAmount}
-                        min="1"
-                        step="1"
-                        onChange={e => setStarAdjustAmount(e.target.value)}
-                      />
-                    </div>
-                    <div className="admin-input-group">
-                      <label className="admin-label">Note</label>
-                      <input
-                        className="admin-input"
-                        placeholder="e.g. Helped with dishes"
-                        value={starAdjustNote}
-                        onChange={e => setStarAdjustNote(e.target.value)}
-                      />
-                    </div>
-                    <button className="admin-btn-add" style={{ alignSelf: 'flex-end' }} onClick={() => adjustStars(1)}>
-                      + Add
-                    </button>
-                    <button className="admin-btn-danger" style={{ alignSelf: 'flex-end', padding: '10px 16px', fontSize: '0.9rem' }} onClick={() => adjustStars(-1)}>
-                      − Remove
-                    </button>
-                  </div>
-
+                  <div className="admin-section-title">This weekend</div>
+                  <Hint>Tap a chore to turn it on or off for {name} this weekend. Saves straight away.</Hint>
                   <div className="admin-list">
-                    {localRewards.map(r => {
-                      const price = Number(r.price)
-                      const affordable = price > 0 && price <= Number(localBalance?.balance || 0)
-                      return (
-                        <div key={r.id} className="admin-list-item">
-                          <span style={{ fontSize: '1.4rem' }}>{r.emoji}</span>
-                          <div className="admin-list-item-info">{r.title}
-                            <div className="admin-list-item-sub">
-                              ${price.toFixed(2)}{affordable ? ' — can afford' : ''}
-                              {Number(r.star_cost || 0) === 0 && ' — no star cost, kid can\'t redeem'}
-                            </div>
-                          </div>
-                          <div className="admin-input-group" style={{ maxWidth: 76 }}>
-                            <label className="admin-label">⭐</label>
-                            <input
-                              className="admin-input"
-                              type="number"
-                              step="1"
-                              min="0"
-                              defaultValue={Number(r.star_cost || 0)}
-                              onBlur={e => {
-                                const next = Number(e.target.value) || 0
-                                if (next !== Number(r.star_cost || 0)) updateRewardStars(r.id, next)
-                              }}
-                              onKeyDown={e => e.key === 'Enter' && e.target.blur()}
-                            />
-                          </div>
-                          <button
-                            className="admin-btn-secondary"
-                            disabled={!affordable}
-                            onClick={() => redeemReward(r)}
-                          >
-                            Redeem
-                          </button>
-                          <button className="admin-btn-danger" onClick={() => deleteReward(r.id)}>Remove</button>
-                        </div>
-                      )
-                    })}
+                    {pool.map(chore => (
+                      <div key={chore.id} className="admin-list-item admin-tappable" onClick={() => toggleWeekendChore(chore.id)}>
+                        <span className="admin-item-emoji">{activeWeekend.includes(chore.id) ? '✅' : '⬜'}</span>
+                        <span className="admin-item-emoji">{chore.emoji}</span>
+                        <span className="admin-list-item-info">{chore.name}</span>
+                        <button
+                          className="admin-btn-danger"
+                          onClick={e => { e.stopPropagation(); choreCall(`/api/admin/chores/weekend/pool/${chore.id}`, 'DELETE') }}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                    {pool.length === 0 && <Empty>No weekend chores yet. Add some below.</Empty>}
                   </div>
 
-                  {localStars?.transactions?.length > 0 && (
+                  <div className="admin-section-title admin-gap">Add a weekend chore</div>
+                  <AddForm
+                    placeholder="e.g. Wash the car"
+                    emojis={CHORE_EMOJIS}
+                    defaultEmoji="✅"
+                    buttons={[
+                      ['Add for this weekend', (n, emoji) => choreCall('/api/admin/chores/weekend/custom', 'POST', { name: n, emoji })],
+                      ['Save for later', (n, emoji) => choreCall('/api/admin/chores/weekend/pool', 'POST', { name: n, emoji }), 'admin-btn-secondary'],
+                    ]}
+                  />
+                </>
+              )}
+
+              {/* ── STARS ──────────────────────────────────────────────── */}
+              {d.kidId === managingKidId && tab === 'stars' && (
+                <>
+                  <div className="admin-big-number admin-gold">⭐ {starBalance}</div>
+                  <Hint>{name} earns {d.stars?.starsPerDay ?? 5} ⭐ for each day every chore is done, plus whatever challenges pay. Stars buy rewards.</Hint>
+
+                  <div className="admin-section-title admin-gap">Give or take stars</div>
+                  <AdjustForm
+                    label="Stars" inputMode="numeric" step="1" placeholder="5" notePlaceholder="e.g. Helped with dishes"
+                    addLabel="+ Add" subtractLabel="− Remove" onAdjust={adjustStars}
+                  />
+
+                  <div className="admin-section-title admin-gap">Rewards</div>
+                  <RewardAdder call={call} onSaved={rewards => patch({ rewards })} />
+                  <div className="admin-list admin-gap">
+                    {(d.rewards || []).map(r => (
+                      <div key={r.id} className="admin-list-item">
+                        <span className="admin-item-emoji">{r.emoji}</span>
+                        <div className="admin-list-item-info">{r.title}
+                          {Number(r.star_cost || 0) === 0 && <div className="admin-list-item-sub admin-warn">Set a star cost so {name} can pick it</div>}
+                        </div>
+                        <div className="admin-input-group" style={{ maxWidth: 76 }}>
+                          <label className="admin-label">⭐</label>
+                          <input
+                            className="admin-input" type="number" inputMode="numeric" step="1" min="0"
+                            defaultValue={Number(r.star_cost || 0)}
+                            onBlur={e => {
+                              const next = Math.max(0, Math.round(Number(e.target.value) || 0))
+                              if (next !== Number(r.star_cost || 0)) updateRewardStars(r.id, next)
+                            }}
+                            onKeyDown={e => e.key === 'Enter' && e.target.blur()}
+                          />
+                        </div>
+                        <button className="admin-btn-danger" onClick={async () => {
+                          const data = await call(`/api/admin/rewards/${r.id}`, 'DELETE')
+                          if (data) patch({ rewards: data })
+                        }}>Remove</button>
+                      </div>
+                    ))}
+                    {!d.rewards?.length && <Empty>No rewards yet</Empty>}
+                  </div>
+
+                  <div className="admin-section-title admin-gap">Challenges</div>
+                  <Hint>Bonus tasks. Checking one off pays its stars; unchecking takes them back.</Hint>
+                  <ChallengeAdder call={call} onSaved={challenges => patch({ challenges })} />
+                  <div className="admin-list admin-gap">
+                    {(d.challenges || []).map(c => (
+                      <div key={c.id} className="admin-list-item">
+                        <span className="admin-item-emoji">{c.emoji}</span>
+                        <div className="admin-list-item-info">{c.title}
+                          <div className="admin-list-item-sub">
+                            {c.reward > 0 ? `+${Math.round(c.reward)} ⭐` : 'No stars'}{c.completed ? ' · ✓ done' : ''}
+                          </div>
+                        </div>
+                        <button className="admin-btn-danger" onClick={async () => {
+                          const data = await call(`/api/admin/challenges/${c.id}`, 'DELETE')
+                          if (data) patch({ challenges: data })
+                        }}>Remove</button>
+                      </div>
+                    ))}
+                    {!d.challenges?.length && <Empty>No challenges yet</Empty>}
+                  </div>
+                  {d.challenges?.some(c => c.completed) && (
+                    <button className="admin-btn-secondary admin-gap" onClick={async () => {
+                      const data = await call('/api/admin/challenges/reset', 'POST')
+                      if (data) patch({ challenges: data })
+                    }}>
+                      Uncheck all so they can be done again
+                    </button>
+                  )}
+
+                  {d.stars?.transactions?.length > 0 && (
                     <>
-                      <div className="admin-section-title" style={{ marginTop: 12 }}>Star History</div>
+                      <div className="admin-section-title admin-gap">Star history</div>
                       <div className="admin-list">
-                        {[...localStars.transactions].reverse().map(t => {
-                          const isAdjust = t.type === 'adjust'
-                          const label = isAdjust
-                            ? `${t.amount > 0 ? '+' : '−'}${Math.abs(t.amount)} ⭐`
-                            : `-${t.cost} ⭐`
-                          const color = isAdjust ? (t.amount > 0 ? '#34D399' : '#FF6B6B') : '#FBBF24'
+                        {[...d.stars.transactions].reverse().map(t => {
+                          const amount = t.amount !== undefined ? t.amount : -t.cost
+                          const sub = t.type === 'adjust' ? 'parent' : t.type === 'challenge' ? 'challenge' : 'reward'
                           return (
                             <div key={t.id} className="admin-list-item">
-                              <span style={{ fontSize: '1.4rem' }}>{t.emoji}</span>
+                              <span className="admin-item-emoji">{t.emoji}</span>
                               <div className="admin-list-item-info">{t.title}
-                                <div className="admin-list-item-sub">{t.date}{isAdjust ? ' · parent adjustment' : ''}</div>
+                                <div className="admin-list-item-sub">{t.date} · {sub}</div>
                               </div>
-                              <span style={{ fontWeight: 800, color }}>{label}</span>
+                              <span className={amount > 0 ? 'admin-plus' : 'admin-minus'}>
+                                {amount > 0 ? '+' : '−'}{Math.abs(amount)} ⭐
+                              </span>
                             </div>
                           )
                         })}
@@ -1011,181 +522,56 @@ export default function AdminPanel({ chores, alarms, events, settings, balance, 
                 </>
               )}
 
-              {/* ── WALLET ───────────────────────────────────────────────── */}
-              {tab === 'wallet' && (
+              {/* ── MONEY ──────────────────────────────────────────────── */}
+              {d.kidId === managingKidId && tab === 'money' && (
                 <>
-                  {/* Big balance display */}
-                  <div style={{ textAlign: 'center', padding: '8px 0 16px' }}>
-                    <div style={{ fontSize: '0.8rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: 1, color: 'rgba(255,255,255,0.5)', marginBottom: 6 }}>
-                      Savings Jar Balance
-                    </div>
-                    <div style={{ fontFamily: "'Fredoka One', cursive", fontSize: '3rem', color: (localBalance?.balance ?? 0) >= 0 ? '#34D399' : '#FF6B6B' }}>
-                      ${(localBalance?.balance ?? 0).toFixed(2)}
-                    </div>
+                  <div className={`admin-big-number ${(d.balance?.balance ?? 0) >= 0 ? 'admin-plus' : 'admin-minus'}`}>
+                    🐷 {money(d.balance?.balance)}
                   </div>
+                  <Hint>
+                    This week {name} is on track for {money(d.chores?.earnings?.earnings)} of {money(d.settings?.allowanceAmount)}.
+                    The allowance goes into the jar automatically every Monday.
+                  </Hint>
 
-                  {/* Log a purchase */}
-                  <div className="admin-section-title">Asher Spent...</div>
-                  <div className="admin-form-row">
-                    <div className="admin-input-group" style={{ maxWidth: 120 }}>
-                      <label className="admin-label">Amount ($)</label>
-                      <input
-                        type="number"
-                        className="admin-input"
-                        placeholder="0.00"
-                        value={spendAmount}
-                        min="0"
-                        step="0.01"
-                        onChange={e => setSpendAmount(e.target.value)}
-                        onKeyDown={e => e.key === 'Enter' && logSpend()}
-                      />
-                    </div>
-                    <div className="admin-input-group">
-                      <label className="admin-label">What did he buy?</label>
-                      <input
-                        className="admin-input"
-                        placeholder="e.g. Roblox, toy, snack"
-                        value={spendNote}
-                        onChange={e => setSpendNote(e.target.value)}
-                        onKeyDown={e => e.key === 'Enter' && logSpend()}
-                      />
-                    </div>
-                    <button className="admin-btn-danger" style={{ alignSelf: 'flex-end', padding: '10px 16px', fontSize: '0.9rem' }} onClick={logSpend}>
-                      Deduct
-                    </button>
-                  </div>
+                  <div className="admin-section-title admin-gap">Add or spend</div>
+                  <AdjustForm
+                    label="Amount ($)" inputMode="decimal" step="0.01" placeholder="0.00" notePlaceholder="e.g. Birthday money, toy"
+                    addLabel="+ Add" subtractLabel="− Spend" onAdjust={adjustMoney}
+                  />
 
-                  {/* Manual adjustment */}
-                  <div className="admin-section-title" style={{ marginTop: 12 }}>Manual Adjustment</div>
-                  <div style={{ fontSize: '0.8rem', color: 'rgba(255,255,255,0.4)', marginBottom: 6 }}>
-                    Use a positive number to add money, negative to subtract (e.g. -2.00)
-                  </div>
-                  <div className="admin-form-row">
-                    <div className="admin-input-group" style={{ maxWidth: 120 }}>
-                      <label className="admin-label">Amount ($)</label>
-                      <input
-                        type="number"
-                        className="admin-input"
-                        placeholder="+5.00"
-                        value={adjustAmount}
-                        step="0.01"
-                        onChange={e => setAdjustAmount(e.target.value)}
-                        onKeyDown={e => e.key === 'Enter' && adjustBalance()}
-                      />
-                    </div>
-                    <div className="admin-input-group">
-                      <label className="admin-label">Note</label>
-                      <input
-                        className="admin-input"
-                        placeholder="e.g. Birthday money"
-                        value={adjustNote}
-                        onChange={e => setAdjustNote(e.target.value)}
-                        onKeyDown={e => e.key === 'Enter' && adjustBalance()}
-                      />
-                    </div>
-                    <button className="admin-btn-add" style={{ alignSelf: 'flex-end' }} onClick={adjustBalance}>
-                      Apply
-                    </button>
-                  </div>
-
-                  {/* Transaction history */}
-                  <div className="admin-section-title" style={{ marginTop: 16 }}>Transaction History</div>
-                  {(!localBalance?.transactions || localBalance.transactions.length === 0) ? (
-                    <div style={{ color: 'rgba(255,255,255,0.4)', fontSize: '0.9rem' }}>No transactions yet</div>
-                  ) : (
-                    <div className="admin-list">
-                      {[...localBalance.transactions].reverse().map(tx => {
-                        const isEarn = tx.type === 'earn'
-                        const isSpend = tx.type === 'spend'
-                        const sign = isSpend ? '-' : tx.amount >= 0 ? '+' : ''
-                        const color = isSpend ? '#FF6B6B' : tx.amount >= 0 ? '#34D399' : '#FF6B6B'
-                        const icon = isEarn ? '📅' : isSpend ? '🛍️' : tx.amount >= 0 ? '➕' : '➖'
-                        return (
-                          <div key={tx.id} className="admin-list-item">
-                            <span style={{ fontSize: '1.2rem' }}>{icon}</span>
-                            <div className="admin-list-item-info">
-                              {tx.note}
-                              <div className="admin-list-item-sub">{tx.date}</div>
-                            </div>
-                            <span style={{ fontWeight: 800, color, whiteSpace: 'nowrap' }}>
-                              {sign}${Math.abs(tx.amount).toFixed(2)}
-                            </span>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )}
-                </>
-              )}
-
-              {/* ── KIDS ─────────────────────────────────────────────────── */}
-              {tab === 'kids' && (
-                <>
-                  <div className="admin-section-title">Your Kids</div>
+                  <div className="admin-section-title admin-gap">Jar history</div>
                   <div className="admin-list">
-                    {(kids || []).map(k => (
-                      <div key={k.id} className="admin-list-item">
-                        <span style={{ fontSize: '1.5rem' }}>{k.emoji}</span>
-                        <div className="admin-list-item-info">
-                          {k.name}
-                          {k.id === kid?.id && <span style={{ fontSize: '0.75rem', color: 'var(--teal)', marginLeft: 8 }}>active</span>}
+                    {[...(d.balance?.transactions || [])].reverse().map(tx => {
+                      const isSpend = tx.type === 'spend'
+                      const icon = tx.type === 'earn' ? '📅' : isSpend ? '🛍️' : '➕'
+                      return (
+                        <div key={tx.id} className="admin-list-item">
+                          <span className="admin-item-emoji">{icon}</span>
+                          <div className="admin-list-item-info">{tx.note}
+                            <div className="admin-list-item-sub">{tx.date}</div>
+                          </div>
+                          <span className={isSpend ? 'admin-minus' : 'admin-plus'}>
+                            {isSpend ? '−' : '+'}{money(Math.abs(tx.amount))}
+                          </span>
                         </div>
-                        <button className="admin-btn-danger" onClick={() => removeKid(k.id)}>Remove</button>
-                      </div>
-                    ))}
-                    {kids !== null && kids.length === 0 && (
-                      <div style={{ color: 'rgba(255,255,255,0.4)', fontSize: '0.9rem' }}>No kids yet</div>
-                    )}
+                      )
+                    })}
+                    {!d.balance?.transactions?.length && <Empty>Nothing yet</Empty>}
                   </div>
 
-                  <div className="admin-section-title" style={{ marginTop: 16 }}>Add a Kid</div>
-                  <div className="admin-form-row" style={{ alignItems: 'flex-start' }}>
-                    <div className="admin-input-group">
-                      <label className="admin-label">Name</label>
-                      <input
-                        className="admin-input"
-                        placeholder="Kid's name"
-                        value={newKidName}
-                        onChange={e => setNewKidName(e.target.value)}
-                        onKeyDown={e => e.key === 'Enter' && addKid()}
-                      />
-                    </div>
-                    <button className="admin-btn-add" onClick={addKid}>Add</button>
-                  </div>
-                  <div>
-                    <label className="admin-label">Emoji</label>
-                    <div className="emoji-picker">
-                      {['⭐','🚀','🦁','🐉','🦊','🐬','🦋','🎮','⚽','🎵','🌟','🎯'].map(em => (
-                        <span key={em} className={`emoji-option ${newKidEmoji === em ? 'selected' : ''}`} onClick={() => setNewKidEmoji(em)}>{em}</span>
-                      ))}
-                    </div>
-                  </div>
-                  <div style={{ marginTop: 12, fontSize: '0.85rem', color: 'rgba(255,255,255,0.4)' }}>
-                    After adding a kid, close this panel and tap the kid's name at the top of the dashboard to switch between kids.
-                  </div>
-                </>
-              )}
-
-              {/* ── HISTORY ──────────────────────────────────────────────── */}
-              {tab === 'history' && (
-                <>
-                  <div className="admin-section-title">Weekly History</div>
-                  {(!localChores?.history || localChores.history.length === 0) ? (
-                    <div style={{ color: 'rgba(255,255,255,0.4)', fontSize: '0.9rem' }}>No history yet — check back after the first week!</div>
+                  <div className="admin-section-title admin-gap">Past weeks</div>
+                  {!d.chores?.history?.length ? (
+                    <Empty>Nothing yet. Check back after the first week!</Empty>
                   ) : (
                     <div className="history-grid">
-                      {[...localChores.history].reverse().map((h, i) => (
-                        <div key={i} className="history-item">
-                          <div className="history-week">Week of {h.week}</div>
-                          <div className="history-status" style={{ fontSize: '1.8rem' }}>
-                            {h.totalActual >= h.totalPossible && h.totalPossible > 0 ? '🏆' : h.totalActual > 0 ? '⭐' : '📋'}
+                      {[...d.chores.history].reverse().map(h => (
+                        <div key={h.week} className="history-item">
+                          <div className="history-week">Week of {formatDate(h.week)}</div>
+                          <div className="history-status">
+                            {h.totalPossible > 0 && h.totalActual >= h.totalPossible ? '🏆' : h.totalActual > 0 ? '⭐' : '📋'}
                           </div>
-                          <div style={{ fontWeight: 700, fontSize: '1.1rem', color: '#FFD700' }}>
-                            {h.totalActual}/{h.totalPossible} done
-                          </div>
-                          <div className="history-count">
-                            {h.totalActual}/{h.totalPossible} chores
-                          </div>
+                          <div className="history-earned">{money(h.earnings)}{h.stars != null ? ` · ${h.stars} ⭐` : ''}</div>
+                          <div className="history-count">{h.totalActual}/{h.totalPossible} chores done</div>
                         </div>
                       ))}
                     </div>
@@ -1193,66 +579,155 @@ export default function AdminPanel({ chores, alarms, events, settings, balance, 
                 </>
               )}
 
-              {/* ── SETTINGS ─────────────────────────────────────────────── */}
-              {tab === 'settings' && (
+              {/* ── ALARMS ─────────────────────────────────────────────── */}
+              {d.kidId === managingKidId && tab === 'alarms' && (
                 <>
-                  <div className="admin-section-title">Update Settings</div>
-                  <div className="admin-input-group">
-                    <label className="admin-label">Child's Name (leave blank to keep current)</label>
-                    <input className="admin-input" placeholder={settings?.childName || 'Asher'} value={newName} onChange={e => setNewName(e.target.value)} />
-                  </div>
-                  <div className="admin-input-group">
-                    <label className="admin-label">Weekly Allowance ($)</label>
-                    <input type="number" className="admin-input" placeholder={settings?.allowanceAmount ?? 3} value={newAllowance} min="0" step="0.50" onChange={e => setNewAllowance(e.target.value)} />
-                  </div>
-                  <div className="admin-input-group">
-                    <label className="admin-label">Deduction per Missed Chore ($)</label>
-                    <input type="number" className="admin-input" placeholder={settings?.deductionPerMissedChore ?? 0.25} value={newDeduction} min="0" step="0.05" onChange={e => setNewDeduction(e.target.value)} />
-                  </div>
-                  <div className="admin-input-group">
-                    <label className="admin-label">Stars per Full Day (⭐ earned for finishing every chore in a day)</label>
-                    <input type="number" className="admin-input" placeholder={settings?.starsPerDay ?? 5} value={newStarsPerDay} min="0" step="1" onChange={e => setNewStarsPerDay(e.target.value)} />
-                  </div>
-                  <div className="admin-section-title" style={{ marginTop: 16 }}>Family Invite Code</div>
-                  <div style={{ fontSize: '0.85rem', color: 'rgba(255,255,255,0.5)', marginBottom: 8 }}>
-                    Share this with your partner so they can join the family.
-                  </div>
-                  <div style={{ background: 'rgba(78,205,196,0.1)', border: '1px solid rgba(78,205,196,0.3)', borderRadius: 12, padding: '10px 16px', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <span style={{ fontSize: '1.2rem' }}>🔑</span>
-                    <span style={{ fontFamily: 'monospace', fontSize: '1.2rem', fontWeight: 800, color: 'var(--teal)', letterSpacing: 2 }}>
-                      {settings?.inviteCode || '—'}
-                    </span>
-                  </div>
-                  <div className="admin-input-group">
-                    <label className="admin-label">New Invite Code (leave blank to keep current)</label>
-                    <input className="admin-input" placeholder="e.g. RCFAMILY" value={newInviteCode} onChange={e => setNewInviteCode(e.target.value.toUpperCase())} />
-                  </div>
-
-                  <div className="admin-section-title" style={{ marginTop: 16 }}>Daily Message</div>
-                  <div style={{ fontSize: '0.85rem', color: 'rgba(255,255,255,0.5)', marginBottom: 8 }}>
-                    Show a custom message on the dashboard. Leave blank to use automatic daily quotes.
-                  </div>
-                  {settings?.dailyMessage && (
-                    <div style={{ background: 'rgba(78,205,196,0.1)', border: '1px solid rgba(78,205,196,0.3)', borderRadius: 12, padding: '10px 16px', marginBottom: 8, fontSize: '0.9rem', color: 'var(--teal)' }}>
-                      Current: "{settings.dailyMessage}"
+                  <div className="admin-section-title">New alarm</div>
+                  <div className="admin-form-row">
+                    <div className="admin-input-group" style={{ maxWidth: 140 }}>
+                      <label className="admin-label">Time</label>
+                      <input type="time" className="admin-input" value={newAlarm.time} onChange={e => setNewAlarm(a => ({ ...a, time: e.target.value }))} />
                     </div>
-                  )}
-                  <div className="admin-input-group">
-                    <label className="admin-label">New message (leave blank to clear and use auto-quotes)</label>
-                    <input className="admin-input" placeholder="e.g. Have an amazing day, champ! 🚀" value={newDailyMessage} onChange={e => setNewDailyMessage(e.target.value)} />
+                    <div className="admin-input-group">
+                      <label className="admin-label">Label</label>
+                      <input className="admin-input" placeholder="Wake up!" value={newAlarm.label} onChange={e => setNewAlarm(a => ({ ...a, label: e.target.value }))} />
+                    </div>
+                    <button className="admin-btn-add" onClick={addAlarm}>Add</button>
+                  </div>
+                  <label className="admin-label">Days</label>
+                  <div className="days-grid">
+                    {DAYS.map(day => (
+                      <span
+                        key={day}
+                        className={`day-chip ${newAlarm.days.includes(day) ? 'selected' : ''}`}
+                        onClick={() => setNewAlarm(a => ({ ...a, days: a.days.includes(day) ? a.days.filter(x => x !== day) : [...a.days, day] }))}
+                      >
+                        {DAY_LABELS[day]}
+                      </span>
+                    ))}
+                  </div>
+                  <label className="admin-label admin-gap">Sound (tap to hear it)</label>
+                  <div className="days-grid">
+                    {SOUND_OPTIONS.map(s => (
+                      <span
+                        key={s.id}
+                        className={`day-chip ${newAlarm.sound === s.id ? 'selected' : ''}`}
+                        onClick={() => { setNewAlarm(a => ({ ...a, sound: s.id })); playSound(s.id) }}
+                      >
+                        {s.label}
+                      </span>
+                    ))}
                   </div>
 
-                  <div className="admin-section-title" style={{ marginTop: 16 }}>Settings Panel PIN</div>
-                  <div style={{ fontSize: '0.85rem', color: 'rgba(255,255,255,0.5)', marginBottom: 8 }}>
-                    PIN to unlock this settings panel (so kids can't change things).
+                  <div className="admin-section-title admin-gap">{name}'s alarms</div>
+                  <div className="admin-list">
+                    {(d.alarms || []).map(alarm => (
+                      <div key={alarm.id} className="admin-list-item">
+                        <div className="admin-list-item-info">
+                          <div>{formatAlarmTime(alarm.time)} — {alarm.label}</div>
+                          <div className="admin-list-item-sub">
+                            {alarm.days.map(day => DAY_LABELS[day]).join(', ')} · {SOUND_OPTIONS.find(s => s.id === alarm.sound)?.label || '🎵 Default'}
+                          </div>
+                        </div>
+                        <label className="toggle">
+                          <input type="checkbox" checked={alarm.enabled} onChange={() => alarmCall(alarm.id, 'PUT', { enabled: !alarm.enabled })} />
+                          <span className="toggle-slider" />
+                        </label>
+                        <button className="admin-btn-danger" onClick={() => alarmCall(alarm.id, 'DELETE')}>Delete</button>
+                      </div>
+                    ))}
+                    {!d.alarms?.length && <Empty>No alarms yet</Empty>}
                   </div>
-                  <div className="admin-input-group">
-                    <label className="admin-label">New PIN (leave blank to keep current)</label>
-                    <input type="password" className="admin-input" placeholder="New PIN..." value={newAdminPin} onChange={e => setNewAdminPin(e.target.value)} />
+                </>
+              )}
+
+              {/* ── CALENDAR ───────────────────────────────────────────── */}
+              {d.kidId === managingKidId && tab === 'calendar' && (
+                <>
+                  <div className="admin-section-title">Google / Apple calendar for {name}</div>
+                  <div className="admin-form-row">
+                    <div className="admin-input-group">
+                      <input
+                        className="admin-input"
+                        placeholder="https://calendar.google.com/calendar/ical/..."
+                        value={icalInput}
+                        onChange={e => setIcalInput(e.target.value)}
+                      />
+                    </div>
+                    <button className="admin-btn-add" onClick={saveIcalUrl}>{icalSaved ? '✅ Saved!' : 'Save'}</button>
                   </div>
-                  <button className="admin-btn-add" onClick={saveSettings}>
-                    {settingsSaved ? '✅ Saved!' : 'Save Changes'}
-                  </button>
+                  <Hint>
+                    Google: Calendar Settings → your calendar → "Secret address in iCal format".<br />
+                    Apple: iCloud.com → Calendar → Share → Copy Link.
+                  </Hint>
+
+                  <div className="admin-section-title admin-gap">Add an event (everyone sees it)</div>
+                  <div className="admin-form-row">
+                    <div className="admin-input-group">
+                      <input className="admin-input" placeholder="e.g. Soccer game" value={newEvent.title} onChange={e => setNewEvent(ev => ({ ...ev, title: e.target.value }))} />
+                    </div>
+                    <div className="admin-input-group" style={{ maxWidth: 160 }}>
+                      <input type="date" className="admin-input" value={newEvent.date} onChange={e => setNewEvent(ev => ({ ...ev, date: e.target.value }))} />
+                    </div>
+                    <button className="admin-btn-add" onClick={addEvent}>Add</button>
+                  </div>
+                  <EmojiPicker options={EVENT_EMOJIS} value={newEvent.emoji} onChange={emoji => setNewEvent(ev => ({ ...ev, emoji }))} />
+                  <div className="color-picker">
+                    {EVENT_COLORS.map(c => (
+                      <span
+                        key={c}
+                        className={`color-option ${newEvent.color === c ? 'selected' : ''}`}
+                        style={{ background: c }}
+                        onClick={() => setNewEvent(ev => ({ ...ev, color: c }))}
+                      />
+                    ))}
+                  </div>
+
+                  <div className="admin-section-title admin-gap">Added events</div>
+                  <div className="admin-list">
+                    {manualEvents.map(ev => (
+                      <div key={ev.id} className="admin-list-item">
+                        <span className="admin-item-emoji">{ev.emoji}</span>
+                        <div className="admin-list-item-info">{ev.title}
+                          <div className="admin-list-item-sub">{formatDate(ev.date)}</div>
+                        </div>
+                        <button className="admin-btn-danger" onClick={() => deleteEvent(ev.id)}>Delete</button>
+                      </div>
+                    ))}
+                    {manualEvents.length === 0 && <Empty>No events added</Empty>}
+                  </div>
+                </>
+              )}
+
+              {/* ── SETTINGS ───────────────────────────────────────────── */}
+              {d.kidId === managingKidId && tab === 'settings' && (
+                <>
+                  <div className="admin-section-title">{name}</div>
+                  <SettingsForm
+                    key={d.kidId}
+                    settings={d.settings}
+                    call={call}
+                    onSaved={s => {
+                      patch({ settings: { ...d.settings, ...s } })
+                      setAllKids(list => list.map(k => k.id === managingKidId ? { ...k, name: s.childName } : k))
+                    }}
+                  />
+
+                  <div className="admin-section-title admin-gap admin-divider">Kids</div>
+                  <div className="admin-list">
+                    {allKids.map(k => (
+                      <div key={k.id} className="admin-list-item">
+                        <span className="admin-item-emoji">{k.emoji}</span>
+                        <div className="admin-list-item-info">{k.name}
+                          {k.id === kid.id && <div className="admin-list-item-sub">on the dashboard now</div>}
+                        </div>
+                        <button className="admin-btn-danger" onClick={() => removeKid(k)}>Remove</button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="admin-section-title admin-gap">Add a kid</div>
+                  <AddForm placeholder="Kid's name" emojis={KID_EMOJIS} defaultEmoji="⭐" onAdd={addKid} />
+                  <Hint>Switch the dashboard between kids with the name button in its top-left corner.</Hint>
                 </>
               )}
 
@@ -1261,5 +736,52 @@ export default function AdminPanel({ chores, alarms, events, settings, balance, 
         )}
       </div>
     </div>
+  )
+}
+
+function StarCountInput({ value, onChange, label = 'Stars ⭐' }) {
+  return (
+    <div className="admin-input-group" style={{ maxWidth: 90 }}>
+      <input
+        className="admin-input" type="number" inputMode="numeric" step="1" min="0"
+        placeholder={label} aria-label={label} value={value} onChange={e => onChange(e.target.value)}
+      />
+    </div>
+  )
+}
+
+function RewardAdder({ call, onSaved }) {
+  const [cost, setCost] = useState('')
+  return (
+    <AddForm
+      placeholder="e.g. Extra screen time"
+      emojis={REWARD_EMOJIS}
+      defaultEmoji="🎁"
+      extra={<StarCountInput value={cost} onChange={setCost} />}
+      onAdd={async (title, emoji) => {
+        const data = await call('/api/admin/rewards', 'POST', { title, emoji, starCost: Number(cost) || 0 })
+        if (!data) return false
+        onSaved(data)
+        setCost('')
+      }}
+    />
+  )
+}
+
+function ChallengeAdder({ call, onSaved }) {
+  const [stars, setStars] = useState('')
+  return (
+    <AddForm
+      placeholder="e.g. Do 10 push-ups"
+      emojis={CHALLENGE_EMOJIS}
+      defaultEmoji="💪"
+      extra={<StarCountInput value={stars} onChange={setStars} />}
+      onAdd={async (title, emoji) => {
+        const data = await call('/api/admin/challenges', 'POST', { title, emoji, reward: Number(stars) || 0 })
+        if (!data) return false
+        onSaved(data)
+        setStars('')
+      }}
+    />
   )
 }

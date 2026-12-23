@@ -1,10 +1,18 @@
 import { useState } from 'react'
+import { isWeekend } from '../utils/dates'
 
 const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
-function isWeekend() {
-  const d = new Date().getDay()
-  return d === 0 || d === 6
+// Always-visible totals, so the kid doesn't have to open Rewards to see them.
+function Wallet({ stars, balance }) {
+  if (!stars && !balance) return null
+  const starCount = Math.max(0, Number(stars?.balance || 0))
+  return (
+    <div className="chore-wallet">
+      <span>⭐ {starCount}</span>
+      <span>🐷 ${Number(balance?.balance || 0).toFixed(2)}</span>
+    </div>
+  )
 }
 
 function ChoreRow({ chore, done, onToggle }) {
@@ -17,7 +25,7 @@ function ChoreRow({ chore, done, onToggle }) {
   )
 }
 
-export default function ChoreList({ chores, onWeekdayToggle, onWeekendToggle }) {
+export default function ChoreList({ chores, stars, balance, onWeekdayToggle, onWeekendToggle }) {
   const [tab, setTab] = useState('daily')
 
   if (!chores) return null
@@ -110,6 +118,7 @@ export default function ChoreList({ chores, onWeekdayToggle, onWeekendToggle }) 
           <span>
             {activeTab === 'weekend' ? 'Weekend' : 'Today'}: {done}/{total}
           </span>
+          <Wallet stars={stars} balance={balance} />
         </div>
         <div className="progress-bar-bg">
           <div className="progress-bar-fill" style={{ width: `${pct}%` }} />

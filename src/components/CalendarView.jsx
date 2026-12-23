@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import ChallengePanel from './ChallengePanel'
 import RewardShop from './RewardShop'
+import { localDateKey } from '../utils/dates'
 
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -39,7 +40,7 @@ export default function CalendarView({ events, challenges, onChallengeToggle, re
     if (y === viewYear && m - 1 === viewMonth) eventDays.add(Number(ev.date.split('-')[2]))
   })
 
-  const todayStr = today.toISOString().split('T')[0]
+  const todayStr = localDateKey(today)
   const upcoming = [...events]
     .filter(ev => ev.date >= todayStr)
     .sort((a, b) => a.date.localeCompare(b.date))
