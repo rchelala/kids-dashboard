@@ -1,5 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
+const VERSES = require('../src/content/verses.json')
 
 // Stands in for the database. Anything that would change it fails the test.
 const NOW = new Date('2027-01-05T15:00:00Z') // Tuesday, 8 AM in Arizona
@@ -44,7 +45,7 @@ test.beforeEach(t => {
     families: [{ id: 'f1', admin_pin: '4321', daily_message: 'Library day' }, { id: 'f2', daily_message: 'Not yours' }],
     chores: [{
       kid_id: 'k1', current_week: '2027-01-04', history: [],
-      weekday: { items: [{ id: 'bed' }], completions: { '2027-01-04': ['bed'] } }, weekend: { active: [], completions: {} }
+      weekday: { items: [{ id: 'bed', name: 'Make bed' }], completions: { '2027-01-04': ['bed'] } }, weekend: { pool: [{ id: 'mop', name: 'Mop' }, { id: 'dust', name: 'Dust' }, { id: 'old', name: 'Not picked' }], active: ['mop', 'dust'], completions: { mop: true } }
     }],
     balance: [{ kid_id: 'k1', balance: 12, stars_banked: 40, stars_spent: 10, star_transactions: [] }],
     alarms: [
@@ -52,12 +53,15 @@ test.beforeEach(t => {
       { kid_id: 'k1', time: '07:30', label: 'Off', days: ['mon'], enabled: false },
       { kid_id: 'k2', time: '09:00', label: 'Not yours', days: ['mon'], enabled: true }
     ],
-    calendar_events: [
-      { family_id: 'f1', date: '2027-01-11', title: 'Dentist', source: null },
-      { family_id: 'f1', date: '2027-01-05', title: 'Soccer', source: null },
-      { family_id: 'f1', date: '2027-01-04', title: 'Yesterday', source: null },
-      { family_id: 'f1', date: '2027-01-12', title: 'Too far', source: null },
-      { family_id: 'f2', date: '2027-01-05', title: 'Not yours', source: null }
+    rewards: [
+      { kid_id: 'k1', title: 'Video games', star_cost: 50 },
+      { kid_id: 'k1', title: 'No price yet', star_cost: null },
+      { kid_id: 'k2', title: 'Not yours', star_cost: 5 }
+    ],
+    challenges: [
+      { kid_id: 'k1', title: 'Read a book', reward: '1', completed: false },
+      { kid_id: 'k1', title: 'Finished', reward: 0, completed: true },
+      { kid_id: 'k2', title: 'Not yours', reward: 0, completed: false }
     ]
   }
 })
@@ -71,7 +75,10 @@ test('sends exactly what the badge shows, and nothing else', async () => {
     stars: 35,
     message: 'Library day',
     alarms: [{ time: '06:45', label: 'Wake up!', days: ['mon', 'tue'] }],
-    events: [{ date: '2027-01-05', title: 'Soccer' }, { date: '2027-01-11', title: 'Dentist' }]
+    chores: [{ title: 'Make bed', done: false }],
+    rewards: [{ title: 'Video games', stars: 50 }],
+    challenges: [{ title: 'Read a book', stars: 1 }],
+    verse: VERSES[Date.UTC(2027, 0, 5) / 86400000 % VERSES.length]
   })
   assert.equal(res.headers['Cache-Control'], 'private, no-store')
 })
@@ -103,6 +110,14 @@ test('counts stars the same before and after the week is banked', async () => {
   assert.equal((await call()).body.stars, 40)
 })
 
+test('weekend chores show only on the weekend they were set for', async t => {
+  t.mock.timers.setTime(Date.parse('2027-01-09T15:00:00Z')) // Saturday
+  const daily = { title: 'Make bed', done: false }
+  assert.deepEqual((await call()).body.chores, [daily, { title: 'Mop', done: true }, { title: 'Dust', done: false }])
+  db.chores[0].current_week = '2026-12-28'
+  assert.deepEqual((await call()).body.chores, [daily])
+})
+
 test('never shows fewer than zero stars', async () => {
   db.balance[0].stars_spent = 100
   assert.equal((await call()).body.stars, 0)
@@ -123,6 +138,6 @@ test('asks which kid when there are several', async () => {
 })
 
 test('a database problem is an error, never an empty answer', async () => {
-  for (broken of ['kids', 'families', 'chores', 'balance', 'alarms', 'calendar_events'])
+  for (broken of ['kids', 'families', 'chores', 'balance', 'alarms', 'rewards', 'challenges'])
     assert.equal((await call()).code, 500)
 })

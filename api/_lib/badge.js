@@ -1,12 +1,12 @@
 const { createHash, timingSafeEqual } = require('crypto')
 const { supabase } = require('./supabase')
-const { choresFromRow, settingsFromKidRow, starsFor, getTodayKey, getMondayKey, getICalEvents } = require('./helpers')
+const { choresFromRow, settingsFromKidRow, starsFor, getTodayKey, getMondayKey } = require('./helpers')
+const VERSES = require('../../src/content/verses.json')
 
-// What the wearable badge shows from this dashboard: stars, alarms, today's
-// message and the calendar for the coming week. Its key works here and nowhere
-// else, and nothing in this file writes to the database.
+// What the wearable badge shows from this dashboard: stars, today's
+// chores, rewards, challenges, alarms, today's message and the verse of the
+// day. Its key works here and nowhere else, and nothing in this file writes to the database.
 
-const DAYS_AHEAD = 7
 const MIN_KEY_LENGTH = 24
 
 const fingerprint = text => createHash('sha256').update(text).digest()
@@ -18,11 +18,8 @@ function isBadgeKey(authorization) {
   return timingSafeEqual(fingerprint(given), fingerprint(right))
 }
 
-function addDays(dateKey, days) {
-  const d = new Date(`${dateKey}T00:00:00Z`)
-  d.setUTCDate(d.getUTCDate() + days)
-  return d.toISOString().split('T')[0]
-}
+// The same verse the dashboard shows that day (verseForDate in src/content/verses.js).
+const verseFor = dateKey => VERSES[(Date.parse(dateKey) / 86400000) % VERSES.length]
 
 async function rows(query) {
   const { data, error } = await query
@@ -38,20 +35,34 @@ function pickKid(kids) {
   return named.length === 1 ? named[0] : null
 }
 
+// The chores he sees on the dashboard today. Weekend chores only count on
+// Saturday and Sunday, and last week's list is over once a new week starts.
+function choresToday(chores, today) {
+  const daily = chores.weekday?.items || []
+  const done = chores.weekday?.completions?.[today] || []
+  const { pool = [], active = [], completions = {} } = chores.weekend || {}
+  const weekend = [0, 6].includes(new Date(today).getUTCDay()) && chores.currentWeek === getMondayKey()
+    ? pool.filter(c => active.includes(c.id))
+    : []
+  return [
+    ...daily.map(c => ({ title: c.name, done: done.includes(c.id) })),
+    ...weekend.map(c => ({ title: c.name, done: Boolean(completions?.[c.id]) }))
+  ]
+}
+
 async function badgeFeed() {
   const kid = pickKid(await rows(supabase.from('kids').select('*')))
   if (!kid) return null
   const settings = settingsFromKidRow(kid)
   const today = getTodayKey()
-  const lastDay = addDays(today, DAYS_AHEAD - 1)
 
-  const [families, choreRows, balances, alarms, localEvents, icalEvents] = await Promise.all([
+  const [families, choreRows, balances, alarms, rewards, challenges] = await Promise.all([
     rows(supabase.from('families').select('daily_message').eq('id', kid.family_id)),
     rows(supabase.from('chores').select('*').eq('kid_id', kid.id)),
     rows(supabase.from('balance').select('stars_banked, stars_spent, star_transactions').eq('kid_id', kid.id)),
     rows(supabase.from('alarms').select('*').eq('kid_id', kid.id).order('time')),
-    rows(supabase.from('calendar_events').select('*').eq('family_id', kid.family_id).is('source', null)),
-    getICalEvents(settings.icalUrl)
+    rows(supabase.from('rewards').select('*').eq('kid_id', kid.id).order('star_cost')),
+    rows(supabase.from('challenges').select('*').eq('kid_id', kid.id).order('created_at'))
   ])
 
   // Early on a Monday the chores can still hold last week. That week's stars
@@ -69,10 +80,14 @@ async function badgeFeed() {
     alarms: alarms
       .filter(a => a.enabled && a.days?.length)
       .map(a => ({ time: a.time.slice(0, 5), label: a.label || '', days: a.days })),
-    events: [...localEvents, ...icalEvents]
-      .filter(e => e.date >= today && e.date <= lastDay)
-      .sort((a, b) => a.date.localeCompare(b.date))
-      .map(e => ({ date: e.date, title: e.title }))
+    chores: choresToday(chores, today),
+    rewards: rewards
+      .filter(r => Number(r.star_cost) > 0) // the shop hides the rest too
+      .map(r => ({ title: r.title, stars: Number(r.star_cost) })),
+    challenges: challenges
+      .filter(c => !c.completed)
+      .map(c => ({ title: c.title, stars: Math.round(Number(c.reward || 0)) })),
+    verse: verseFor(today)
   }
 }
 
