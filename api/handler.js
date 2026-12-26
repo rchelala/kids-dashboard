@@ -5,6 +5,7 @@ const {
   checkAndResetChores, getICalEvents
 } = require('./_lib/helpers')
 const { supabase } = require('./_lib/supabase')
+const { answerBadge } = require('./_lib/badge')
 
 // Stars for a finished workout break, paid once a parent approves it.
 const STARS_PER_WORKOUT = 3
@@ -63,6 +64,9 @@ module.exports = async function handler(req, res) {
   const method = req.method
 
   try {
+    // The badge has its own key, which works for this one address only.
+    if (path === 'badge/today') return await answerBadge(req, res)
+
     const auth = await getAuthContext(req)
     if (!auth) return res.status(401).json({ error: 'Unauthorized' })
     const { kidId, familyId } = auth
