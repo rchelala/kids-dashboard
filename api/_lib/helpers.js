@@ -376,6 +376,7 @@ module.exports = {
   updateSettings,
   getFamilyInfo,
   updateFamilyInfo,
+  choresFromRow,
   getChoresRaw,
   writeChores,
   calculateEarnings,
